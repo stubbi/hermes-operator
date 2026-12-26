@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -150,7 +151,14 @@ func forceRequeue(ctx context.Context, c client.Client, ns, name string) {
 	Expect(c.Update(ctx, inst)).To(Succeed())
 }
 
+// fingerprintReadTimeout bounds each individual API read made while capturing
+// a fingerprint, so a stalled API server cannot consume the whole suite timeout.
+// It is a var so tests can shorten it.
+var fingerprintReadTimeout = 15 * time.Second
+
 type metaTuple struct {
+	// Present is false only for an optional object that does not exist.
+	Present         bool
 	Generation      int64
 	ResourceVersion string
 }
@@ -163,42 +171,87 @@ type resourceFingerprint struct {
 	PVC                metaTuple
 }
 
-func captureFingerprint(ctx context.Context, c client.Client, ns, name string) resourceFingerprint {
-	fp := resourceFingerprint{}
-	sts := &appsv1.StatefulSet{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, sts); err == nil {
-		fp.StatefulSet = metaTuple{sts.Generation, sts.ResourceVersion}
-	}
-	svc := &corev1.Service{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, svc); err == nil {
-		fp.Service = metaTuple{svc.Generation, svc.ResourceVersion}
-	}
-	cm := &corev1.ConfigMap{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + "-workspace"}, cm); err == nil {
-		fp.WorkspaceConfigMap = metaTuple{cm.Generation, cm.ResourceVersion}
-	}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + "-config"}, cm); err == nil {
-		fp.GatewayConfigMap = metaTuple{cm.Generation, cm.ResourceVersion}
-	}
-	pvc := &corev1.PersistentVolumeClaim{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + "-data"}, pvc); err == nil {
-		fp.PVC = metaTuple{pvc.Generation, pvc.ResourceVersion}
-	}
-	return fp
+// fingerprintSlot describes one object to read into a fingerprint tuple.
+type fingerprintSlot struct {
+	label    string
+	key      types.NamespacedName
+	obj      client.Object
+	optional bool
+	dest     *metaTuple
 }
 
-func expectFingerprintUnchanged(before, after resourceFingerprint) {
+// fingerprintSlots lists the objects that make up a resourceFingerprint. All are
+// required: the reconciler creates each of them for a Ready HermesInstance, so a
+// missing one means the canary no longer observes what it claims to observe.
+func fingerprintSlots(fp *resourceFingerprint, ns, name string) []fingerprintSlot {
+	return []fingerprintSlot{
+		{label: "StatefulSet", key: types.NamespacedName{Namespace: ns, Name: name}, obj: &appsv1.StatefulSet{}, dest: &fp.StatefulSet},
+		{label: "Service", key: types.NamespacedName{Namespace: ns, Name: name}, obj: &corev1.Service{}, dest: &fp.Service},
+		{label: "WorkspaceConfigMap", key: types.NamespacedName{Namespace: ns, Name: name + "-workspace"}, obj: &corev1.ConfigMap{}, dest: &fp.WorkspaceConfigMap},
+		{label: "GatewayConfigMap", key: types.NamespacedName{Namespace: ns, Name: name + "-config"}, obj: &corev1.ConfigMap{}, dest: &fp.GatewayConfigMap},
+		{label: "PersistentVolumeClaim", key: types.NamespacedName{Namespace: ns, Name: name + "-data"}, obj: &corev1.PersistentVolumeClaim{}, dest: &fp.PVC},
+	}
+}
+
+// captureFingerprint reads every fingerprinted object. Any read error other than
+// NotFound on an object is returned, as is a NotFound on a required object. The
+// returned error aggregates every failing read so one run reports all of them.
+func captureFingerprint(ctx context.Context, c client.Client, ns, name string) (resourceFingerprint, error) {
+	var fp resourceFingerprint
+	err := readFingerprintSlots(ctx, c, fingerprintSlots(&fp, ns, name))
+	return fp, err
+}
+
+func readFingerprintSlots(ctx context.Context, c client.Client, slots []fingerprintSlot) error {
+	var errs []error
+	for _, s := range slots {
+		readCtx, cancel := context.WithTimeout(ctx, fingerprintReadTimeout)
+		err := c.Get(readCtx, s.key, s.obj)
+		cancel()
+		switch {
+		case err == nil:
+			*s.dest = metaTuple{
+				Present:         true,
+				Generation:      s.obj.GetGeneration(),
+				ResourceVersion: s.obj.GetResourceVersion(),
+			}
+		case apierrors.IsNotFound(err) && s.optional:
+			*s.dest = metaTuple{}
+		case apierrors.IsNotFound(err):
+			errs = append(errs, fmt.Errorf("required %s %s not found: %w", s.label, s.key, err))
+		default:
+			errs = append(errs, fmt.Errorf("reading %s %s failed: %w", s.label, s.key, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// fingerprintDiffs returns one line per tuple field that differs between two
+// snapshots. An empty result means the fingerprints match.
+func fingerprintDiffs(before, after resourceFingerprint) []string {
+	var diffs []string
 	check := func(fieldName string, b, a metaTuple) {
-		Expect(a.Generation).To(Equal(b.Generation),
-			fmt.Sprintf("%s.metadata.generation changed: %d -> %d (idempotency broken)", fieldName, b.Generation, a.Generation))
-		Expect(a.ResourceVersion).To(Equal(b.ResourceVersion),
-			fmt.Sprintf("%s.metadata.resourceVersion changed: %s -> %s (idempotency broken)", fieldName, b.ResourceVersion, a.ResourceVersion))
+		if a.Present != b.Present {
+			diffs = append(diffs, fmt.Sprintf("%s presence changed: %t -> %t (idempotency broken)", fieldName, b.Present, a.Present))
+		}
+		if a.Generation != b.Generation {
+			diffs = append(diffs, fmt.Sprintf("%s.metadata.generation changed: %d -> %d (idempotency broken)", fieldName, b.Generation, a.Generation))
+		}
+		if a.ResourceVersion != b.ResourceVersion {
+			diffs = append(diffs, fmt.Sprintf("%s.metadata.resourceVersion changed: %s -> %s (idempotency broken)", fieldName, b.ResourceVersion, a.ResourceVersion))
+		}
 	}
 	check("StatefulSet", before.StatefulSet, after.StatefulSet)
 	check("Service", before.Service, after.Service)
 	check("WorkspaceConfigMap", before.WorkspaceConfigMap, after.WorkspaceConfigMap)
 	check("GatewayConfigMap", before.GatewayConfigMap, after.GatewayConfigMap)
 	check("PVC", before.PVC, after.PVC)
+	return diffs
+}
+
+func expectFingerprintUnchanged(before, after resourceFingerprint) {
+	diffs := fingerprintDiffs(before, after)
+	Expect(diffs).To(BeEmpty(), "resource fingerprint changed:\n%s", strings.Join(diffs, "\n"))
 }
 
 func readFile(path string) string {
