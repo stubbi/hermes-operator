@@ -160,13 +160,15 @@ var _ = Describe("idempotency canary", Ordered, func() {
 
 			It(fmt.Sprintf("resource fingerprint is stable across %d reconciles", idempotencyReconciles), func() {
 				cl := c()
-				before := captureFingerprint(suiteCtx, cl, ns, instName)
+				before, err := captureFingerprint(suiteCtx, cl, ns, instName)
+				Expect(err).NotTo(HaveOccurred(), "capturing baseline fingerprint")
 
 				for i := 1; i < idempotencyReconciles; i++ {
 					forceRequeue(suiteCtx, cl, ns, instName)
 					// Give the controller a moment to process the requeue.
 					time.Sleep(idempotencyPokeWait)
-					after := captureFingerprint(suiteCtx, cl, ns, instName)
+					after, err := captureFingerprint(suiteCtx, cl, ns, instName)
+					Expect(err).NotTo(HaveOccurred(), "capturing fingerprint after reconcile %d", i)
 					expectFingerprintUnchanged(before, after)
 					before = after
 				}
