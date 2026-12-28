@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
+	"github.com/paperclipinc/hermes-operator/internal/resources"
 )
 
 // HermesInstanceValidator enforces design §7.3 rules.
@@ -295,6 +296,12 @@ func validateCommon(inst *hermesv1.HermesInstance) (admission.Warnings, error) {
 	hpa := inst.Spec.Availability.HorizontalPodAutoscaler
 	if hpa.MinReplicas != nil && hpa.MaxReplicas != nil && *hpa.MinReplicas > *hpa.MaxReplicas {
 		return warns, fmt.Errorf("spec.availability.horizontalPodAutoscaler: MinReplicas > MaxReplicas")
+	}
+	if limit := resources.HPAMaxReplicas(inst); resources.IsHPAEnabled(inst) && limit > 1 {
+		warns = append(warns, fmt.Sprintf(
+			"spec.availability.horizontalPodAutoscaler.maxReplicas is %d, but all replicas mount the same ReadWriteOnce volume claim %q: a replica on another node can stay Pending, and this is not high availability",
+			limit, resources.PVCName(inst),
+		))
 	}
 
 	return warns, nil

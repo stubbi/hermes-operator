@@ -854,7 +854,8 @@ type HPASpec struct {
 	// +optional
 	MinReplicas *int32 `json:"minReplicas,omitempty"`
 
-	// MaxReplicas: default 5.
+	// MaxReplicas: default 5. All replicas mount the same ReadWriteOnce data
+	// volume claim, so a replica on another node can stay Pending.
 	// +kubebuilder:default=5
 	// +kubebuilder:validation:Minimum=1
 	// +optional

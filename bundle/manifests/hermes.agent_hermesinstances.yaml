@@ -259,7 +259,9 @@ spec:
                         type: boolean
                       maxReplicas:
                         default: 5
-                        description: 'MaxReplicas: default 5.'
+                        description: |-
+                          MaxReplicas: default 5. All replicas mount the same ReadWriteOnce data
+                          volume claim, so a replica on another node can stay Pending.
                         format: int32
                         minimum: 1
                         type: integer

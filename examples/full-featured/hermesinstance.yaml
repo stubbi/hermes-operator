@@ -79,6 +79,7 @@ spec:
     podDisruptionBudget:
       enabled: true
       minAvailable: 1
+    # All replicas share one ReadWriteOnce volume, see docs/api-reference.md.
     horizontalPodAutoscaler:
       enabled: true
       minReplicas: 1
