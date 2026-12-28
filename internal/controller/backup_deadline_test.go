@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -113,4 +114,26 @@ func TestHandleDeletion_WithinDeadlineHoldsFinalizer(t *testing.T) {
 	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(inst), after))
 	assert.True(t, controllerutil.ContainsFinalizer(after, hermesv1.FinalizerBackupOnDelete),
 		"finalizer must remain while the backup is in flight")
+}
+
+// Turning spec.backup.onDelete off also applies to an instance that got the
+// finalizer while it was on: no final backup, and deletion is not held.
+func TestHandleDeletion_OnDeleteTurnedOffReleasesFinalizer(t *testing.T) {
+	sch := backupTestScheme(t)
+	inst := onDeleteInstance()
+	inst.Spec.Backup.OnDelete = false
+	cl, inst := deletingClient(t, sch, inst)
+
+	b := &BackupReconciler{Client: cl, Scheme: sch, Recorder: record.NewFakeRecorder(10)}
+	_, held, err := b.HandleDeletion(context.Background(), inst)
+	require.NoError(t, err)
+	assert.False(t, held, "onDelete is off: deletion must not wait for a final backup")
+
+	err = cl.Get(context.Background(),
+		client.ObjectKey{Namespace: inst.Namespace, Name: FinalBackupJobName(inst)}, &batchv1.Job{})
+	assert.True(t, apierrors.IsNotFound(err), "no final backup Job may be created, got %v", err)
+
+	// Finalizer gone: the fake client garbage-collects the terminating object.
+	err = cl.Get(context.Background(), client.ObjectKeyFromObject(inst), &hermesv1.HermesInstance{})
+	assert.True(t, apierrors.IsNotFound(err), "the instance must be gone, got %v", err)
 }

@@ -154,5 +154,27 @@ var _ = Describe("Backup sub-controller", func() {
 					"lesson #437: finalizer patch must not bump metadata.generation")
 			}, timeout, interval).Should(Succeed())
 		})
+
+		It("removes the finalizer when onDelete is turned off", func() {
+			inst := newBackupInstance("")
+			inst.Spec.Backup.OnDelete = true
+			Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+
+			key := types.NamespacedName{Name: bName, Namespace: namespace}
+			fetched := &hermesv1.HermesInstance{}
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, fetched)).To(Succeed())
+				g.Expect(fetched.Finalizers).To(ContainElement(hermesv1.FinalizerBackupOnDelete))
+			}, timeout, interval).Should(Succeed())
+
+			original := fetched.DeepCopy()
+			fetched.Spec.Backup.OnDelete = false
+			Expect(k8sClient.Patch(ctx, fetched, client.MergeFrom(original))).To(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, fetched)).To(Succeed())
+				g.Expect(fetched.Finalizers).NotTo(ContainElement(hermesv1.FinalizerBackupOnDelete))
+			}, timeout, interval).Should(Succeed())
+		})
 	})
 })

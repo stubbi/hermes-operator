@@ -41,13 +41,14 @@ type BackupReconciler struct {
 // A var (not const) so tests can shrink it.
 var finalBackupDeadline = 30 * time.Minute
 
-// EnsureFinalizer adds the backup-on-delete finalizer when spec.backup.onDelete is true.
+// EnsureFinalizer adds the backup-on-delete finalizer when spec.backup.onDelete is true
+// and removes it once onDelete is turned off.
 //
 // CRITICAL: lesson #437: finalizer mutation uses r.Patch(ctx, inst, client.MergeFrom(original)),
 // NEVER r.Update: Update bumps metadata.generation and triggers a pod-replace.
 func (b *BackupReconciler) EnsureFinalizer(ctx context.Context, inst *hermesv1.HermesInstance) error {
 	if !inst.Spec.Backup.OnDelete {
-		return nil
+		return b.RemoveFinalizer(ctx, inst)
 	}
 	if controllerutil.ContainsFinalizer(inst, hermesv1.FinalizerBackupOnDelete) {
 		return nil
@@ -140,6 +141,15 @@ func (b *BackupReconciler) HandleDeletion(ctx context.Context, inst *hermesv1.He
 	logger := log.FromContext(ctx)
 
 	if !controllerutil.ContainsFinalizer(inst, hermesv1.FinalizerBackupOnDelete) {
+		return ctrl.Result{}, false, nil
+	}
+
+	// onDelete can be turned off right before or during deletion, when
+	// EnsureFinalizer no longer runs.
+	if !inst.Spec.Backup.OnDelete {
+		if err := b.RemoveFinalizer(ctx, inst); err != nil {
+			return ctrl.Result{}, true, err
+		}
 		return ctrl.Result{}, false, nil
 	}
 
