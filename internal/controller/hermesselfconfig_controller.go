@@ -40,7 +40,9 @@ import (
 //     with FieldOwner=SelfConfigFieldManager. SSA records ownership per
 //     field; other managers (Flux, Argo, kubectl users) keep theirs.
 //  3. The partial object contains ONLY the fields we want to own. A
-//     zero/empty field is not claimed.
+//     zero/empty field is not claimed. An apply also removes what the same
+//     manager owned before and leaves out now, so a request goes out as one
+//     patch that repeats what earlier requests added (buildParentPatch).
 //  4. ForceOwnership is opt-in per HermesSelfConfig via the
 //     "hermes.agent/force-ownership: true" annotation. Default is
 //     collaborative: conflicts become Denied status entries.
@@ -114,6 +116,11 @@ func (r *HermesSelfConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	applied, err := r.applyAll(ctx, parent, &sc)
+	if apierrors.IsConflict(err) && !apierrors.HasStatusCause(err, metav1.CauseTypeFieldManagerConflict) {
+		// The parent changed since it was read. Read it again instead of
+		// denying the request.
+		return ctrl.Result{}, err
+	}
 	if err != nil {
 		logger.Error(err, "SSA apply failed")
 		return r.deny(ctx, &sc, parent, fmt.Sprintf("apply failed: %v", err))
@@ -127,20 +134,16 @@ func (r *HermesSelfConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 func (r *HermesSelfConfigReconciler) applyAll(ctx context.Context, parent *hermesv1.HermesInstance, sc *hermesv1.HermesSelfConfig) ([]string, error) {
 	var applied []string
 
-	if len(sc.Spec.AddSkills) > 0 {
-		patch := buildSkillsPatch(parent, sc)
+	if len(sc.Spec.AddSkills) > 0 || len(sc.Spec.AddEnvVars) > 0 {
+		patch, err := buildParentPatch(parent, sc)
+		if err != nil {
+			return applied, err
+		}
 		if err := r.applySSA(ctx, patch, sc); err != nil {
-			return applied, fmt.Errorf("skills SSA: %w", err)
+			return applied, fmt.Errorf("parent SSA: %w", err)
 		}
 		for _, s := range sc.Spec.AddSkills {
 			applied = append(applied, formatAppliedFieldSkill(s.Source))
-		}
-	}
-
-	if len(sc.Spec.AddEnvVars) > 0 {
-		patch := buildEnvVarsPatch(parent, sc)
-		if err := r.applySSA(ctx, patch, sc); err != nil {
-			return applied, fmt.Errorf("envVars SSA: %w", err)
 		}
 		for _, ev := range sc.Spec.AddEnvVars {
 			applied = append(applied, formatAppliedFieldEnv(ev.Name))
