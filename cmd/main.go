@@ -83,6 +83,7 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var enableWebhooks bool
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -94,6 +95,8 @@ func main() {
 		"If set, the metrics endpoint is served securely via HTTPS. Use --metrics-secure=false to use HTTP instead.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.BoolVar(&enableWebhooks, "enable-webhooks", true,
+		"Serve the admission webhooks. They need a serving certificate, without one the operator exits.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -227,21 +230,23 @@ func main() {
 		os.Exit(1)
 	}
 
-	defaulter := &internalwebhook.HermesInstanceDefaulter{Client: mgr.GetClient()}
-	instValidator := &internalwebhook.HermesInstanceValidator{Client: mgr.GetClient()}
-	if err := hermesv1.RegisterHermesInstanceWebhook(mgr, defaulter, instValidator); err != nil {
-		setupLog.Error(err, "unable to register HermesInstance webhook")
-		os.Exit(1)
-	}
-	hcdValidator := &internalwebhook.HermesClusterDefaultsValidator{}
-	if err := hermesv1.RegisterHermesClusterDefaultsWebhook(mgr, hcdValidator); err != nil {
-		setupLog.Error(err, "unable to register HermesClusterDefaults webhook")
-		os.Exit(1)
-	}
-	scValidator := &internalwebhook.HermesSelfConfigValidator{Client: mgr.GetClient()}
-	if err := hermesv1.RegisterHermesSelfConfigWebhook(mgr, scValidator); err != nil {
-		setupLog.Error(err, "unable to register HermesSelfConfig webhook")
-		os.Exit(1)
+	if enableWebhooks {
+		defaulter := &internalwebhook.HermesInstanceDefaulter{Client: mgr.GetClient()}
+		instValidator := &internalwebhook.HermesInstanceValidator{Client: mgr.GetClient()}
+		if err := hermesv1.RegisterHermesInstanceWebhook(mgr, defaulter, instValidator); err != nil {
+			setupLog.Error(err, "unable to register HermesInstance webhook")
+			os.Exit(1)
+		}
+		hcdValidator := &internalwebhook.HermesClusterDefaultsValidator{}
+		if err := hermesv1.RegisterHermesClusterDefaultsWebhook(mgr, hcdValidator); err != nil {
+			setupLog.Error(err, "unable to register HermesClusterDefaults webhook")
+			os.Exit(1)
+		}
+		scValidator := &internalwebhook.HermesSelfConfigValidator{Client: mgr.GetClient()}
+		if err := hermesv1.RegisterHermesSelfConfigWebhook(mgr, scValidator); err != nil {
+			setupLog.Error(err, "unable to register HermesSelfConfig webhook")
+			os.Exit(1)
+		}
 	}
 	// +kubebuilder:scaffold:builder
 
