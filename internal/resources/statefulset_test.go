@@ -637,3 +637,29 @@ func TestBuildStatefulSet_TailscaleSidecar(t *testing.T) {
 		assert.NotEqual(t, "tailscale-tmp", v.Name)
 	}
 }
+
+func TestBuildStatefulSet_ImagePullSecrets(t *testing.T) {
+	t.Parallel()
+
+	base := BuildStatefulSet(minimalInstance(), nil)
+	assert.Empty(t, base.Spec.Template.Spec.ImagePullSecrets, "no pull secrets by default")
+
+	inst := minimalInstance()
+	inst.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "ghcr-pull"}}
+	sts := BuildStatefulSet(inst, nil)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "ghcr-pull"}}, sts.Spec.Template.Spec.ImagePullSecrets)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "ghcr-pull"}}, inst.Spec.Image.ImagePullSecrets,
+		"builder must not mutate the instance spec")
+
+	inst.Spec.Image.ImagePullSecrets[0].Name = "mutated"
+	assert.Equal(t, "ghcr-pull", sts.Spec.Template.Spec.ImagePullSecrets[0].Name,
+		"pod template must not alias the instance slice")
+}
+
+func TestBuildStatefulSet_EmptyImagePullSecrets(t *testing.T) {
+	t.Parallel()
+	inst := minimalInstance()
+	inst.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{}
+	sts := BuildStatefulSet(inst, nil)
+	assert.Empty(t, sts.Spec.Template.Spec.ImagePullSecrets, "explicit empty list emits no imagePullSecrets")
+}

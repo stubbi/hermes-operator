@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -145,4 +146,66 @@ func TestApplyClusterDefaults_EgressPolicy(t *testing.T) {
 	explicit.Spec.Security.NetworkPolicy.EgressPolicy = hermesv1.EgressPolicyOpen
 	ApplyClusterDefaults(explicit, hcd)
 	assert.Equal(t, hermesv1.EgressPolicyOpen, explicit.Spec.Security.NetworkPolicy.EgressPolicy)
+}
+
+// spec.registry.pullSecretName is cluster-defaultable: an instance that leaves
+// spec.image.imagePullSecrets nil inherits a single entry from the singleton,
+// an explicit list wins, and an explicit empty list opts out.
+func TestApplyClusterDefaults_PullSecretName(t *testing.T) {
+	t.Parallel()
+	hcd := &hermesv1.HermesClusterDefaults{}
+	hcd.Spec.Registry.PullSecretName = "ghcr-pull"
+
+	inherit := &hermesv1.HermesInstance{}
+	ApplyClusterDefaults(inherit, hcd)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "ghcr-pull"}}, inherit.Spec.Image.ImagePullSecrets)
+
+	explicit := &hermesv1.HermesInstance{}
+	explicit.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own-pull"}}
+	ApplyClusterDefaults(explicit, hcd)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "own-pull"}}, explicit.Spec.Image.ImagePullSecrets,
+		"an explicit instance list wins over the cluster default")
+
+	optOut := &hermesv1.HermesInstance{}
+	optOut.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{}
+	ApplyClusterDefaults(optOut, hcd)
+	assert.Empty(t, optOut.Spec.Image.ImagePullSecrets,
+		"an explicit empty list opts out of the cluster default")
+	assert.NotNil(t, optOut.Spec.Image.ImagePullSecrets, "opt-out stays explicit after defaulting")
+
+	noDefault := &hermesv1.HermesInstance{}
+	ApplyClusterDefaults(noDefault, &hermesv1.HermesClusterDefaults{})
+	assert.Nil(t, noDefault.Spec.Image.ImagePullSecrets, "no cluster default leaves the field nil")
+}
+
+
+// The typed client sends an explicit empty list as [], but omitempty dropped
+// it, so the webhook decoded nil and applied the cluster default. The opt-out
+// must survive a JSON round trip; a missing field still means nil.
+func TestApplyClusterDefaults_PullSecretOptOutSurvivesJSONRoundTrip(t *testing.T) {
+	t.Parallel()
+	hcd := &hermesv1.HermesClusterDefaults{}
+	hcd.Spec.Registry.PullSecretName = "ghcr-pull"
+
+	optOut := &hermesv1.HermesInstance{}
+	optOut.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{}
+	raw, err := json.Marshal(optOut)
+	assert.NoError(t, err)
+	assert.Contains(t, string(raw), `"imagePullSecrets":[]`, "an explicit empty list stays on the wire")
+	var fromWire hermesv1.HermesInstance
+	assert.NoError(t, json.Unmarshal(raw, &fromWire))
+	assert.NotNil(t, fromWire.Spec.Image.ImagePullSecrets, "an explicit empty list stays non-nil after decoding")
+	ApplyClusterDefaults(&fromWire, hcd)
+	assert.Empty(t, fromWire.Spec.Image.ImagePullSecrets, "the decoded opt-out wins over the cluster default")
+	assert.NotNil(t, fromWire.Spec.Image.ImagePullSecrets, "the opt-out stays explicit after defaulting")
+
+	inherit := &hermesv1.HermesInstance{}
+	raw, err = json.Marshal(inherit)
+	assert.NoError(t, err)
+	assert.NotContains(t, string(raw), `"imagePullSecrets"`, "nil stays absent on the wire")
+	var fromNil hermesv1.HermesInstance
+	assert.NoError(t, json.Unmarshal(raw, &fromNil))
+	assert.Nil(t, fromNil.Spec.Image.ImagePullSecrets)
+	ApplyClusterDefaults(&fromNil, hcd)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "ghcr-pull"}}, fromNil.Spec.Image.ImagePullSecrets)
 }
