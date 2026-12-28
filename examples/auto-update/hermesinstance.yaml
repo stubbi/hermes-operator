@@ -5,7 +5,7 @@ metadata:
 spec:
   image:
     repository: ghcr.io/stubbi/hermes-agent
-    tag: "v2026.5.29.2"
+    tag: "v0.16.0"
   storage:
     persistence:
       enabled: true
@@ -23,10 +23,9 @@ spec:
     enabled: true
     source:
       registry: ghcr.io/stubbi/hermes-agent
-      channel: "1.x"
+      channel: "0.x"
     pollInterval: 1h
     rollback:
       enabled: true
       probeFailureThreshold: 3
-      deadlineMinutes: 5
     backupBeforeUpdate: true
