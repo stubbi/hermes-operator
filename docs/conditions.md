@@ -195,7 +195,7 @@ Present only after a rollback. The reason embeds the failed tag.
 
 | Status | Reason | When |
 |---|---|---|
-| True | `RolledBackFrom_<tag>` | A rollback completed. The message describes why (deadline elapsed or `probeFailureThreshold` reached). |
+| True | `RolledBackFrom_<tag>` | A rollback completed. `.` and `-` in the tag become `_`, for example `RolledBackFrom_v1_5_0`. The message has the exact tag and describes why (deadline elapsed or `probeFailureThreshold` reached). |
 
 The condition is removed on the next successful `AutoUpdated=True` (reason=`Confirmed`) cycle, so it acts as a one-shot signal. Dashboards typically alarm on the transition `(absent) → True`.
 

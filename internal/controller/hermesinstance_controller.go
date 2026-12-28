@@ -82,7 +82,7 @@ const (
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors;prometheusrules,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs;cronjobs,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=delete;get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups=openclaw.rocks,resources=openclawinstances,verbs=get;list;watch
 
@@ -150,6 +150,8 @@ func (r *HermesInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		r.setCondition(inst, s.cond, metav1.ConditionTrue, "Reconciled", s.name+" up to date")
 	}
 
+	requeueAfter := 5 * time.Minute
+
 	// Sub-controller chain: backup CronJob, migration latch, restore latch, autoupdate poll.
 	if r.Backup != nil {
 		if err := r.Backup.ReconcileCronJob(ctx, inst); err != nil {
@@ -167,8 +169,12 @@ func (r *HermesInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 	if r.AutoUpdate != nil {
-		if _, err := r.AutoUpdate.Reconcile(ctx, inst); err != nil {
+		result, err := r.AutoUpdate.Reconcile(ctx, inst)
+		if err != nil {
 			logger.Error(err, "autoupdate reconcile error")
+		}
+		if result.RequeueAfter > 0 && result.RequeueAfter < requeueAfter {
+			requeueAfter = result.RequeueAfter
 		}
 	}
 
@@ -178,7 +184,7 @@ func (r *HermesInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		logger.Error(err, "status update failed")
 	}
 
-	return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
+	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
 // --- per-subsystem reconcilers ---
