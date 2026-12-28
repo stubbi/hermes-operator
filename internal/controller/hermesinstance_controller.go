@@ -562,6 +562,11 @@ func (r *HermesInstanceReconciler) reconcileStatefulSet(ctx context.Context, ins
 				desired.Spec.Template.Spec.Volumes = append(desired.Spec.Template.Spec.Volumes, *vol)
 			}
 		}
+		if current := obj.Spec.Replicas; resources.IsHPAEnabled(inst) && !inst.Spec.Suspended && current != nil && *current > 0 {
+			// The HorizontalPodAutoscaler sets the replica count. Writing our
+			// own on every reconcile would undo each of its decisions.
+			desired.Spec.Replicas = current
+		}
 		obj.Labels = resources.MergePreservingForeign(obj.Labels, desired.Labels, operatorLabelPrefix)
 		obj.Spec = desired.Spec
 		return controllerutil.SetControllerReference(inst, obj, r.Scheme)
