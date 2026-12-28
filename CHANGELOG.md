@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.2.1](https://github.com/stubbi/hermes-operator/compare/v0.2.0...v0.2.1) (2026-12-28)
+
+
+### Features
+
+* **chart:** let the chart serve the operator's metrics ([#241](https://github.com/stubbi/hermes-operator/issues/241)) ([879e93d](https://github.com/stubbi/hermes-operator/commit/879e93db51c5bea41f1f199b7af5745f906a5740))
+* make the pod termination grace period configurable ([#232](https://github.com/stubbi/hermes-operator/issues/232)) ([b4cf115](https://github.com/stubbi/hermes-operator/commit/b4cf115c40f9aa7e844e6cd1ae8b78bb3c63e670)), refs [#211](https://github.com/stubbi/hermes-operator/issues/211)
+* **networkpolicy:** add egressPolicy to make the TCP/443 baseline restrictable ([#179](https://github.com/stubbi/hermes-operator/issues/179)) ([4ed75da](https://github.com/stubbi/hermes-operator/commit/4ed75da9f685a1fca189e465e7ce3239aadb4db7))
+
+
+### Bug Fixes
+
+* **backup:** make backup jobs run in the default restic image ([#182](https://github.com/stubbi/hermes-operator/issues/182)) ([d29171c](https://github.com/stubbi/hermes-operator/commit/d29171c89a4b18a4a6252ad5603faa0a97287919))
+* **ci:** resolve envtest assets before running tests ([#194](https://github.com/stubbi/hermes-operator/issues/194)) ([e9a1c7e](https://github.com/stubbi/hermes-operator/commit/e9a1c7e32a247379baa161e1b263d30fbcfa0f5c))
+* **ci:** validate Helm RBAC permission comparisons ([#198](https://github.com/stubbi/hermes-operator/issues/198)) ([b226b80](https://github.com/stubbi/hermes-operator/commit/b226b806b7bc8226ee01bc317b18295b6308ca44))
+* **ci:** verify legacy release artifacts and preserve signing failures ([#201](https://github.com/stubbi/hermes-operator/issues/201)) ([aed77f4](https://github.com/stubbi/hermes-operator/commit/aed77f455489821a177394ecb6400ed19d1b82be))
+* **deps:** align built artifacts with Go 1.27.4 ([#204](https://github.com/stubbi/hermes-operator/issues/204)) ([a1ed60a](https://github.com/stubbi/hermes-operator/commit/a1ed60a341ecc89d87406106d3cda1dee17ccc53))
+* **deps:** raise Go and golang.org/x/net floors to clear govulncheck findings ([#228](https://github.com/stubbi/hermes-operator/issues/228)) ([c52fa89](https://github.com/stubbi/hermes-operator/commit/c52fa897d9f9b184450e7d21615ef6180a660bc2)), refs [#220](https://github.com/stubbi/hermes-operator/issues/220)
+* **deps:** resolve Go advisory findings and check shipped targets ([#200](https://github.com/stubbi/hermes-operator/issues/200)) ([10acdb7](https://github.com/stubbi/hermes-operator/commit/10acdb7c5d839cfc5e344f3d630bba118f8db12f))
+* **examples:** make every example apply and pin the published agent image ([#233](https://github.com/stubbi/hermes-operator/issues/233)) ([77e64d1](https://github.com/stubbi/hermes-operator/commit/77e64d12047b5e7cf8febbdd94e87b80b63126d1))
+* **gateways:** render the channel variables hermes-agent reads ([#230](https://github.com/stubbi/hermes-operator/issues/230)) ([9e0e889](https://github.com/stubbi/hermes-operator/commit/9e0e889bb9bef751402bf2ac786d8aa185908d32))
+* **selfconfig:** keep earlier additions and retry after a passing error ([#242](https://github.com/stubbi/hermes-operator/issues/242)) ([94b6019](https://github.com/stubbi/hermes-operator/commit/94b60192382a2fdcb7d8ff22362c1537ead4cb38)), refs [#195](https://github.com/stubbi/hermes-operator/issues/195)
+* **status:** report Ready only once the current spec is rolled out ([#236](https://github.com/stubbi/hermes-operator/issues/236)) ([4c5b08b](https://github.com/stubbi/hermes-operator/commit/4c5b08b0318c0a5c8988f8b4ea8bb9e895076f88)), refs [#235](https://github.com/stubbi/hermes-operator/issues/235)
+* **webhook:** warn about spec.runtime only when it is set ([#237](https://github.com/stubbi/hermes-operator/issues/237)) ([77c5e05](https://github.com/stubbi/hermes-operator/commit/77c5e0566593eb5d4f5733bc87f6ae7a89183142))
+
 ## [0.2.0](https://github.com/paperclipinc/hermes-operator/compare/v0.1.20...v0.2.0) (2026-09-06)
 
 
