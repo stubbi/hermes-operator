@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -49,14 +52,21 @@ func (a *AutoUpdateReconciler) Reconcile(ctx context.Context, inst *hermesv1.Her
 	logger := log.FromContext(ctx)
 
 	if !inst.Spec.AutoUpdate.Enabled {
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, a.forgetRollout(ctx, inst)
 	}
 	if a.Registry == nil {
+		return ctrl.Result{}, nil
+	}
+	if inst.Spec.Image.Digest != "" {
+		// A digest pins the image, so there is no tag to move.
 		return ctrl.Result{}, nil
 	}
 
 	if inst.Status.AutoUpdate.TargetTag != "" {
 		return a.driveRollout(ctx, inst)
+	}
+	if err := a.removeFailedPods(ctx, inst); err != nil {
+		return ctrl.Result{}, fmt.Errorf("remove failed pods: %w", err)
 	}
 
 	interval, err := parsePollInterval(inst.Spec.AutoUpdate.PollInterval)
@@ -124,8 +134,8 @@ func (a *AutoUpdateReconciler) Reconcile(ctx context.Context, inst *hermesv1.Her
 		return ctrl.Result{RequeueAfter: interval}, nil
 	}
 
-	current := currentRunningTag(inst)
-	if best == current {
+	current := resources.SettledImageTag(inst)
+	if !isNewer(best, current) {
 		meta.SetStatusCondition(&inst.Status.Conditions, metav1.Condition{
 			Type:               hermesv1.ConditionAutoUpdated,
 			Status:             metav1.ConditionTrue,
@@ -142,16 +152,34 @@ func (a *AutoUpdateReconciler) Reconcile(ctx context.Context, inst *hermesv1.Her
 	return a.startRollout(ctx, inst, best)
 }
 
-func currentRunningTag(inst *hermesv1.HermesInstance) string {
-	if inst.Status.AutoUpdate.CurrentTag != "" {
-		return inst.Status.AutoUpdate.CurrentTag
+// isNewer reports whether candidate should replace current. A current tag that
+// is not a version cannot be ordered, so any other tag counts as newer.
+func isNewer(candidate, current string) bool {
+	currentVersion, err := semver.NewVersion(current)
+	if err != nil {
+		return candidate != current
 	}
-	return inst.Spec.Image.Tag
+	candidateVersion, err := semver.NewVersion(candidate)
+	return err == nil && candidateVersion.GreaterThan(currentVersion)
+}
+
+// forgetRollout drops what auto-update decided once it is switched off. The
+// instance is back on spec.image.tag then, and switching auto-update on again
+// has to start from there.
+func (a *AutoUpdateReconciler) forgetRollout(ctx context.Context, inst *hermesv1.HermesInstance) error {
+	au := &inst.Status.AutoUpdate
+	if au.TargetTag == "" && au.CurrentTag == "" && au.RolloutDeadline == nil {
+		return nil
+	}
+	au.TargetTag = ""
+	au.CurrentTag = ""
+	au.RolloutDeadline = nil
+	au.ProbeFailures = 0
+	au.LastCheckTime = nil
+	return a.Status().Update(ctx, inst)
 }
 
 func (a *AutoUpdateReconciler) startRollout(ctx context.Context, inst *hermesv1.HermesInstance, targetTag string) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	needsBackup := inst.Spec.AutoUpdate.BackupBeforeUpdate == nil || *inst.Spec.AutoUpdate.BackupBeforeUpdate
 	if needsBackup && inst.Spec.Backup.S3 != nil && a.Backup != nil {
 		_, done, err := a.Backup.RunOneShot(ctx, inst)
@@ -165,32 +193,7 @@ func (a *AutoUpdateReconciler) startRollout(ctx context.Context, inst *hermesv1.
 		}
 	}
 
-	sts := &appsv1.StatefulSet{}
-	if err := a.Get(ctx, types.NamespacedName{Name: resources.StatefulSetName(inst), Namespace: inst.Namespace}, sts); err != nil {
-		if apierrors.IsNotFound(err) {
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
-		}
-		return ctrl.Result{}, err
-	}
-
-	repo := inst.Spec.Image.Repository
-	if repo == "" {
-		repo = "ghcr.io/stubbi/hermes-agent"
-	}
-	desiredImage := fmt.Sprintf("%s:%s", repo, targetTag)
-	if len(sts.Spec.Template.Spec.Containers) == 0 {
-		return ctrl.Result{}, errors.New("StatefulSet has no containers")
-	}
-	if sts.Spec.Template.Spec.Containers[0].Image == desiredImage {
-		logger.Info("STS already at target image; skipping patch", "target", targetTag)
-	} else {
-		original := sts.DeepCopy()
-		sts.Spec.Template.Spec.Containers[0].Image = desiredImage
-		if err := a.Patch(ctx, sts, client.MergeFrom(original)); err != nil {
-			return ctrl.Result{}, fmt.Errorf("patch STS image: %w", err)
-		}
-	}
-
+	// The next reconcile renders the StatefulSet with status.autoUpdate.targetTag.
 	origCR := inst.DeepCopy()
 	if inst.Annotations == nil {
 		inst.Annotations = map[string]string{}
@@ -227,7 +230,7 @@ func (a *AutoUpdateReconciler) driveRollout(ctx context.Context, inst *hermesv1.
 		return ctrl.Result{}, err
 	}
 
-	if sts.Status.ReadyReplicas == 1 && sts.Status.UpdatedReplicas == 1 && sts.Status.CurrentRevision != "" {
+	if runsTag(sts.Spec.Template.Spec, target) && statefulSetRolledOut(sts) {
 		return a.confirmRollout(ctx, inst, target)
 	}
 
@@ -290,26 +293,7 @@ func (a *AutoUpdateReconciler) confirmRollout(ctx context.Context, inst *hermesv
 }
 
 func (a *AutoUpdateReconciler) rollback(ctx context.Context, inst *hermesv1.HermesInstance, failedTag, reason string) (ctrl.Result, error) {
-	prev := inst.Status.AutoUpdate.LastSuccessTag
-	if prev == "" {
-		prev = inst.Spec.Image.Tag
-	}
-	repo := inst.Spec.Image.Repository
-	if repo == "" {
-		repo = "ghcr.io/stubbi/hermes-agent"
-	}
-	sts := &appsv1.StatefulSet{}
-	if err := a.Get(ctx, types.NamespacedName{Name: resources.StatefulSetName(inst), Namespace: inst.Namespace}, sts); err != nil {
-		return ctrl.Result{}, err
-	}
-	original := sts.DeepCopy()
-	if len(sts.Spec.Template.Spec.Containers) == 0 {
-		return ctrl.Result{}, errors.New("STS has no containers")
-	}
-	sts.Spec.Template.Spec.Containers[0].Image = fmt.Sprintf("%s:%s", repo, prev)
-	if err := a.Patch(ctx, sts, client.MergeFrom(original)); err != nil {
-		return ctrl.Result{}, fmt.Errorf("patch STS rollback: %w", err)
-	}
+	prev := resources.SettledImageTag(inst)
 
 	inst.Status.AutoUpdate.LastFailedTag = failedTag
 	inst.Status.AutoUpdate.TargetTag = ""
@@ -318,8 +302,8 @@ func (a *AutoUpdateReconciler) rollback(ctx context.Context, inst *hermesv1.Herm
 	meta.SetStatusCondition(&inst.Status.Conditions, metav1.Condition{
 		Type:               hermesv1.ConditionAutoUpdateRolledBack,
 		Status:             metav1.ConditionTrue,
-		Reason:             fmt.Sprintf("RolledBackFrom_%s", failedTag),
-		Message:            reason,
+		Reason:             rolledBackReason(failedTag),
+		Message:            fmt.Sprintf("tag %s: %s", failedTag, reason),
 		ObservedGeneration: inst.Generation,
 	})
 	meta.SetStatusCondition(&inst.Status.Conditions, metav1.Condition{
@@ -346,16 +330,72 @@ func (a *AutoUpdateReconciler) rollback(ctx context.Context, inst *hermesv1.Herm
 	return ctrl.Result{}, nil
 }
 
-// countProbeFailures counts Unhealthy / FailedMount events on the instance's pod within the rollout window.
+// rolledBackReason embeds the failed tag in a condition reason. The API server
+// accepts only letters, digits, "_", "," and ":" there, so "." and "-" become "_".
+func rolledBackReason(failedTag string) string {
+	return "RolledBackFrom_" + strings.NewReplacer(".", "_", "-", "_").Replace(failedTag)
+}
+
+// removeFailedPods deletes every pod that still runs the tag of the last failed
+// rollout. Going back to the previous tag in the StatefulSet is not enough: it
+// waits for a broken pod to become ready before it replaces it
+// (https://github.com/kubernetes/kubernetes/issues/67250). A rolling update
+// starts at the highest ordinal, so the broken pod is not always the first one.
+func (a *AutoUpdateReconciler) removeFailedPods(ctx context.Context, inst *hermesv1.HermesInstance) error {
+	failed := inst.Status.AutoUpdate.LastFailedTag
+	if failed == "" {
+		return nil
+	}
+	sts := &appsv1.StatefulSet{}
+	if err := a.Get(ctx, types.NamespacedName{Name: resources.StatefulSetName(inst), Namespace: inst.Namespace}, sts); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if sts.Status.ObservedGeneration < sts.Generation || runsTag(sts.Spec.Template.Spec, failed) {
+		return nil
+	}
+	pods := &corev1.PodList{}
+	if err := a.List(ctx, pods, client.InNamespace(inst.Namespace), client.MatchingLabels(resources.SelectorLabels(inst))); err != nil {
+		return err
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !pod.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(pod, sts) || !runsTag(pod.Spec, failed) {
+			continue
+		}
+		if err := a.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		a.Recorder.Eventf(inst, corev1.EventTypeNormal, "AutoUpdateFailedPodDeleted",
+			"deleted pod %s, which still ran the failed tag %s", pod.Name, failed)
+	}
+	return nil
+}
+
+// runsTag reports whether the agent container uses the given image tag.
+func runsTag(spec corev1.PodSpec, tag string) bool {
+	for _, c := range spec.Containers {
+		if c.Name == resources.AgentContainerName {
+			return strings.HasSuffix(c.Image, ":"+tag)
+		}
+	}
+	return false
+}
+
+// countProbeFailures counts Unhealthy / FailedMount events within the rollout
+// window and returns the number for the worst replica. The replicas are not added
+// up: several slow starts are not a failed rollout.
 func (a *AutoUpdateReconciler) countProbeFailures(ctx context.Context, inst *hermesv1.HermesInstance) (int32, error) {
 	list := &corev1.EventList{}
 	if err := a.List(ctx, list, client.InNamespace(inst.Namespace)); err != nil {
 		return 0, err
 	}
-	podName := resources.StatefulSetName(inst) + "-0"
-	var count int32
+	perPod := map[string]int32{}
+	var worst int32
 	for _, e := range list.Items {
-		if e.InvolvedObject.Name != podName || e.InvolvedObject.Kind != "Pod" {
+		if e.InvolvedObject.Kind != "Pod" || !isReplicaName(e.InvolvedObject.Name, resources.StatefulSetName(inst)) {
 			continue
 		}
 		if e.Reason != "Unhealthy" && e.Reason != "FailedMount" {
@@ -367,9 +407,20 @@ func (a *AutoUpdateReconciler) countProbeFailures(ctx context.Context, inst *her
 				continue
 			}
 		}
-		count++
+		perPod[e.InvolvedObject.Name]++
+		worst = max(worst, perPod[e.InvolvedObject.Name])
 	}
-	return count, nil
+	return worst, nil
+}
+
+// isReplicaName reports whether podName is <statefulSet>-<ordinal>.
+func isReplicaName(podName, statefulSet string) bool {
+	ordinal, found := strings.CutPrefix(podName, statefulSet+"-")
+	if !found {
+		return false
+	}
+	_, err := strconv.ParseUint(ordinal, 10, 31)
+	return err == nil
 }
 
 func parsePollInterval(s string) (time.Duration, error) {

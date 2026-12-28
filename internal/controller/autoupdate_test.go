@@ -16,10 +16,8 @@ limitations under the License.
 
 // Package controller contains envtest-based tests for the autoupdate sub-controller.
 //
-// NOTE: The full rollout-confirmation state machine requires real STS ReadyReplicas
-// to advance (envtest has no kubelet), so driveRollout/confirmRollout paths are
-// covered by unit tests in autoupdate.go rather than here. These envtest specs
-// cover the observable side-effects from the poll+startRollout phase.
+// envtest runs no StatefulSet controller and no kubelet, so the specs write the
+// StatefulSet status themselves where a rollout has to advance.
 package controller
 
 import (
@@ -30,6 +28,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -155,19 +154,119 @@ var _ = Describe("AutoUpdate sub-controller", func() {
 		})
 	})
 
-	Context("Suppress retry of lastFailedTag", func() {
-		It("sets SuppressedKnownFailure condition when best==lastFailedTag", func() {
-			// SKIP RATIONALE: Testing the suppress path in envtest is not straightforward.
-			// The state machine requires: poll → startRollout → rollback (triggered by probe
-			// failures OR deadline expiry). In envtest there is no kubelet, so:
-			//   - probe failure events are never generated (countProbeFailures=0)
-			//   - rollout deadline is 5 minutes: far beyond the 30s test timeout
-			// After rollback, lastFailedTag is set and lastCheckTime is set (prevents immediate
-			// re-poll). Manually resetting lastCheckTime races with the reconciler.
-			// The suppress logic is unit-tested via the AutoUpdateReconciler.Reconcile() directly.
-			// Tracking issue: add injectable clock and probe-failure hook for envtest.
-			Skip("suppress-lastFailedTag path requires rollback completion (5min deadline): " +
-				"not feasible in 30s envtest; covered by unit test in autoupdate.go")
+	Context("Rollout to a newer tag", func() {
+		const (
+			oldImage = "ghcr.io/stubbi/hermes-agent:1.0.0"
+			newImage = "ghcr.io/stubbi/hermes-agent:1.1.0"
+		)
+		key := types.NamespacedName{Name: auName, Namespace: namespace}
+
+		image := func() string {
+			sts := &appsv1.StatefulSet{}
+			if err := k8sClient.Get(ctx, key, sts); err != nil {
+				return err.Error()
+			}
+			return sts.Spec.Template.Spec.Containers[0].Image
+		}
+		status := func() hermesv1.AutoUpdateStatus {
+			inst := &hermesv1.HermesInstance{}
+			Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+			return inst.Status.AutoUpdate
+		}
+		// finishRollout does what the StatefulSet controller does once the pod
+		// of the current template is ready.
+		finishRollout := func(revision string) {
+			GinkgoHelper()
+			Eventually(func() error {
+				sts := &appsv1.StatefulSet{}
+				if err := k8sClient.Get(ctx, key, sts); err != nil {
+					return err
+				}
+				sts.Status = appsv1.StatefulSetStatus{
+					ObservedGeneration: sts.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1,
+					CurrentReplicas: 1, CurrentRevision: revision, UpdateRevision: revision,
+				}
+				return k8sClient.Status().Update(ctx, sts)
+			}, timeout, interval).Should(Succeed())
+		}
+		start := func() {
+			GinkgoHelper()
+			fakeOCI.SetTags("ghcr.io/stubbi/hermes-agent", []string{"1.0.0"})
+			inst := newAutoUpdateInstance(true, "1.0.0")
+			inst.Spec.AutoUpdate.Enabled = false
+			inst.Spec.AutoUpdate.BackupBeforeUpdate = Ptr(false)
+			Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+			Eventually(image, timeout, interval).Should(Equal(oldImage))
+			finishRollout("old")
+
+			fakeOCI.SetTags("ghcr.io/stubbi/hermes-agent", []string{"1.0.0", "1.1.0"})
+			Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+			patch := client.MergeFrom(inst.DeepCopy())
+			inst.Spec.AutoUpdate.Enabled = true
+			Expect(k8sClient.Patch(ctx, inst, patch)).To(Succeed())
+			Eventually(image, timeout, interval).Should(Equal(newImage))
+		}
+
+		It("keeps the new image and confirms it only once it is rolled out", func() {
+			start()
+
+			By("not confirming while the StatefulSet status still describes the old pod")
+			Consistently(func(g Gomega) {
+				g.Expect(image()).To(Equal(newImage))
+				g.Expect(status().TargetTag).To(Equal("1.1.0"))
+				g.Expect(status().LastSuccessTag).To(BeEmpty())
+			}, 2*time.Second, interval).Should(Succeed())
+
+			By("confirming when the new pod is ready")
+			finishRollout("new")
+			Eventually(func() string { return status().LastSuccessTag }, timeout, interval).Should(Equal("1.1.0"))
+			Consistently(image, 2*time.Second, interval).Should(Equal(newImage))
+			Expect(status().CurrentTag).To(Equal("1.1.0"))
+
+			By("returning to spec.image.tag when auto-update is switched off")
+			inst := &hermesv1.HermesInstance{}
+			Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+			patch := client.MergeFrom(inst.DeepCopy())
+			inst.Spec.AutoUpdate.Enabled = false
+			Expect(k8sClient.Patch(ctx, inst, patch)).To(Succeed())
+			Eventually(image, timeout, interval).Should(Equal(oldImage))
+		})
+
+		It("goes back to the previous image when the new one misses its deadline", func() {
+			start()
+
+			Eventually(func() error {
+				inst := &hermesv1.HermesInstance{}
+				if err := k8sClient.Get(ctx, key, inst); err != nil {
+					return err
+				}
+				past := metav1.NewTime(time.Now().Add(-time.Minute))
+				inst.Status.AutoUpdate.RolloutDeadline = &past
+				return k8sClient.Status().Update(ctx, inst)
+			}, timeout, interval).Should(Succeed())
+
+			Eventually(func() string { return status().LastFailedTag }, timeout, interval).Should(Equal("1.1.0"))
+			Eventually(image, timeout, interval).Should(Equal(oldImage))
+			Consistently(image, 2*time.Second, interval).Should(Equal(oldImage))
+			Expect(status().TargetTag).To(BeEmpty())
+			Expect(status().LastSuccessTag).To(BeEmpty())
+			inst := &hermesv1.HermesInstance{}
+			Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+			rolledBack := meta.FindStatusCondition(inst.Status.Conditions, hermesv1.ConditionAutoUpdateRolledBack)
+			Expect(rolledBack).NotTo(BeNil())
+			Expect(rolledBack.Reason).To(Equal("RolledBackFrom_1_1_0"))
+
+			By("not trying the failed tag again at the next poll")
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+				inst.Status.AutoUpdate.LastCheckTime = nil
+				g.Expect(k8sClient.Status().Update(ctx, inst)).To(Succeed())
+			}, timeout, interval).Should(Succeed())
+			Eventually(func() string {
+				Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+				return meta.FindStatusCondition(inst.Status.Conditions, hermesv1.ConditionAutoUpdated).Reason
+			}, timeout, interval).Should(Equal("SuppressedKnownFailure"))
+			Expect(image()).To(Equal(oldImage))
 		})
 	})
 })

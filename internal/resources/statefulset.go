@@ -3,6 +3,7 @@ package resources
 import (
 	"fmt"
 
+	"github.com/Masterminds/semver/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -11,6 +12,9 @@ import (
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
+
+// AgentContainerName is the container that runs hermes-agent.
+const AgentContainerName = "hermes"
 
 // StatefulSetName returns the deterministic name.
 func StatefulSetName(inst *hermesv1.HermesInstance) string { return inst.Name }
@@ -61,7 +65,7 @@ func BuildStatefulSet(inst *hermesv1.HermesInstance, extraInits []corev1.Contain
 
 	// Build container with override support
 	c := corev1.Container{
-		Name:            "hermes",
+		Name:            AgentContainerName,
 		Image:           image,
 		ImagePullPolicy: pullPolicy(inst),
 		// CMD args route through the image's main-wrapper to `hermes gateway run`
@@ -425,11 +429,40 @@ func imageRef(inst *hermesv1.HermesInstance) string {
 	if digest := inst.Spec.Image.Digest; digest != "" {
 		return fmt.Sprintf("%s@%s", repo, digest)
 	}
-	tag := inst.Spec.Image.Tag
+	tag := AgentImageTag(inst)
 	if tag == "" {
 		tag = "latest"
 	}
 	return fmt.Sprintf("%s:%s", repo, tag)
+}
+
+// AgentImageTag returns the tag the agent container should run. Without
+// auto-update that is spec.image.tag. With auto-update, spec.image.tag is the
+// floor: a rollout in flight (status.autoUpdate.targetTag) wins, otherwise the
+// higher of spec.image.tag and the last tag auto-update settled on. The
+// StatefulSet is rebuilt on every reconcile, so a tag that is not rendered here
+// is reverted right away.
+func AgentImageTag(inst *hermesv1.HermesInstance) string {
+	if inst.Spec.AutoUpdate.Enabled && inst.Status.AutoUpdate.TargetTag != "" {
+		return inst.Status.AutoUpdate.TargetTag
+	}
+	return SettledImageTag(inst)
+}
+
+// SettledImageTag is AgentImageTag without the rollout in flight: the tag to
+// return to when that rollout fails.
+func SettledImageTag(inst *hermesv1.HermesInstance) string {
+	specTag := inst.Spec.Image.Tag
+	current := inst.Status.AutoUpdate.CurrentTag
+	if !inst.Spec.AutoUpdate.Enabled || current == "" {
+		return specTag
+	}
+	specVersion, specErr := semver.NewVersion(specTag)
+	currentVersion, currentErr := semver.NewVersion(current)
+	if specErr == nil && currentErr == nil && specVersion.GreaterThan(currentVersion) {
+		return specTag
+	}
+	return current
 }
 
 func pullPolicy(inst *hermesv1.HermesInstance) corev1.PullPolicy {

@@ -45,26 +45,29 @@ poll → list tags → HighestMatching(channel) → compare to currentRunningTag
   └─ newer tag T:
         ├─ if T == status.autoUpdate.lastFailedTag → skip, reason=SuppressedKnownFailure
         ├─ take pre-update backup (BackupReconciler.RunOneShot)
-        ├─ patch StatefulSet container[0].image (NOT spec.image.tag)
         ├─ annotate `hermes.agent/autoupdate-target=T`
         ├─ set status.autoUpdate.targetTag = T, rolloutDeadline = now+5m
+        ├─ next reconcile renders the StatefulSet with T (spec.image.tag stays as it is)
         └─ watch readiness for 5m
-              ├─ ReadyReplicas==1, UpdatedReplicas==1 → success: lastSuccessTag=T, condition=Confirmed
+              ├─ StatefulSet has observed T and every replica is updated and ready → success: lastSuccessTag=T, condition=Confirmed
               └─ ProbeFailures >= threshold OR past deadline → rollback:
-                    ├─ patch STS container[0].image = lastSuccessTag
+                    ├─ StatefulSet goes back to the tag that ran before
+                    ├─ every pod that still runs T is deleted (a StatefulSet does not replace a pod that never became ready)
                     ├─ status.autoUpdate.lastFailedTag = T
                     └─ ConditionAutoUpdateRolledBack=True, reason=RolledBackFrom_T
 ```
 
 ## Why `spec.image.tag` is not patched
 
-The operator deliberately rolls the StatefulSet PodTemplate forward instead of patching `spec.image.tag`. Reasons:
+The operator deliberately renders the StatefulSet with the tag in `status.autoUpdate` instead of patching `spec.image.tag`. Reasons:
 
 1. **GitOps coexistence.** `spec.image.tag` is what the user sees in Git. If the operator patched it, FluxCD/Argo would either revert the change (causing thrash) or accept it (causing Git/cluster drift). Neither is acceptable. By rolling the STS PodTemplate, the operator owns the "in-flight target" view while the user owns the "intended" view via `spec.image.tag`.
 2. **Drift is observable.** `status.autoUpdate.currentTag` reports the actual running tag; `spec.image.tag` reports the intended floor. A discrepancy is a signal, not a bug.
 3. **Rollback is local.** A rollback only mutates the STS PodTemplate: no cross-resource ordering, no need to wait for the user to update Git.
 
-To "promote" a confirmed auto-update tag into the spec, the user updates `spec.image.tag` in Git and commits. The operator will observe that `currentRunningTag` already matches and no-op.
+`spec.image.tag` is a floor: the higher of it and `status.autoUpdate.currentTag` runs. To "promote" a confirmed auto-update tag into the spec, the user updates `spec.image.tag` in Git and commits. That tag already runs, so nothing rolls. A tag set above `currentTag` takes effect at once. A lower one does not: switch auto-update off to go back.
+
+An image pinned by `spec.image.digest` is never moved.
 
 ## ETag caching
 
@@ -91,4 +94,4 @@ kubectl patch hermesinstance my-hermes --subresource=status --type=merge -p '{"s
 
 ## Disabling auto-update
 
-`spec.autoUpdate.enabled = false` is the supported way to disable. The controller no-ops immediately; any in-flight rollout completes the current readiness window naturally (it does not abandon mid-rollout, to avoid leaving the STS PodTemplate at an indeterminate state).
+`spec.autoUpdate.enabled = false` is the supported way to disable. The instance goes back to `spec.image.tag` at once, also in the middle of a rollout. To stay on the version auto-update chose, set `spec.image.tag` to `status.autoUpdate.currentTag` first.

@@ -637,3 +637,30 @@ func TestBuildStatefulSet_TailscaleSidecar(t *testing.T) {
 		assert.NotEqual(t, "tailscale-tmp", v.Name)
 	}
 }
+
+func TestAgentImageTag(t *testing.T) {
+	cases := []struct {
+		name                         string
+		enabled                      bool
+		spec, current, target, wants string
+	}{
+		{"auto-update off ignores its status", false, "v1.0.0", "v1.1.0", "v1.2.0", "v1.0.0"},
+		{"nothing decided yet", true, "v1.0.0", "", "", "v1.0.0"},
+		{"rollout in flight", true, "v1.0.0", "", "v1.1.0", "v1.1.0"},
+		{"confirmed tag stays", true, "v1.0.0", "v1.1.0", "", "v1.1.0"},
+		{"spec raised above the confirmed tag", true, "v1.2.0", "v1.1.0", "", "v1.2.0"},
+		{"spec promoted to the confirmed tag", true, "v1.1.0", "v1.1.0", "", "v1.1.0"},
+		{"spec tag is not a version", true, "nightly", "v1.1.0", "", "v1.1.0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := &hermesv1.HermesInstance{}
+			inst.Spec.Image = hermesv1.ImageSpec{Repository: "example.com/agent", Tag: tc.spec}
+			inst.Spec.AutoUpdate.Enabled = tc.enabled
+			inst.Status.AutoUpdate.CurrentTag = tc.current
+			inst.Status.AutoUpdate.TargetTag = tc.target
+			assert.Equal(t, tc.wants, AgentImageTag(inst))
+			assert.Equal(t, "example.com/agent:"+tc.wants, BuildStatefulSet(inst, nil).Spec.Template.Spec.Containers[0].Image)
+		})
+	}
+}
