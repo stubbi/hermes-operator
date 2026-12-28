@@ -91,6 +91,8 @@ spec:
         labelSelector:
           matchLabels:
             app.kubernetes.io/instance: full-featured
+    # Pair with S6_KILL_GRACETIME in spec.env, see docs/api-reference.md.
+    terminationGracePeriodSeconds: 120
   probes:
     liveness:
       httpGet:
@@ -198,4 +200,8 @@ spec:
   env:
     - name: DEPLOY_ENV
       value: production
+    # Pairs with availability.terminationGracePeriodSeconds: how long s6-overlay
+    # waits for the gateway to stop, in milliseconds.
+    - name: S6_KILL_GRACETIME
+      value: "110000"
   suspended: false

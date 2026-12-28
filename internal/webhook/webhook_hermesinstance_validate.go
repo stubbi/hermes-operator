@@ -262,7 +262,7 @@ func validateCommon(inst *hermesv1.HermesInstance) (admission.Warnings, error) {
 
 	// Deprecated (v0.1.19): spec.runtime is ignored — the agent image is the
 	// self-contained upstream runtime, so there is no init-container Python build.
-	if !reflect.DeepEqual(inst.Spec.Runtime, hermesv1.RuntimeSpec{}) {
+	if !reflect.DeepEqual(withoutSchemaDefaults(inst.Spec.Runtime), hermesv1.RuntimeSpec{}) {
 		warns = append(warns, "spec.runtime is deprecated and ignored: the agent image is the self-contained upstream NousResearch/hermes-agent runtime (no init-container build). Remove spec.runtime; it is scheduled for removal no earlier than v0.3.0 and 2027-01-01. See docs/deprecations.md.")
 	}
 
@@ -395,3 +395,19 @@ func (v *HermesInstanceValidator) crossCheckSecrets(ctx context.Context, inst *h
 }
 
 var _ = webhook.Admission{}
+
+// withoutSchemaDefaults clears the values the CRD schema fills in. When the
+// defaulting webhook changes an instance it writes spec.runtime as an object
+// with empty members, and the API server then defaults those. The values say
+// nothing about what the user set.
+func withoutSchemaDefaults(r hermesv1.RuntimeSpec) hermesv1.RuntimeSpec {
+	if r.Python == "3.11" {
+		r.Python = ""
+	}
+	for _, enabled := range []**bool{&r.UV.Enabled, &r.FFmpeg.Enabled, &r.Ripgrep.Enabled} {
+		if *enabled != nil && **enabled {
+			*enabled = nil
+		}
+	}
+	return r
+}
