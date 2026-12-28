@@ -146,3 +146,33 @@ func TestApplyClusterDefaults_EgressPolicy(t *testing.T) {
 	ApplyClusterDefaults(explicit, hcd)
 	assert.Equal(t, hermesv1.EgressPolicyOpen, explicit.Spec.Security.NetworkPolicy.EgressPolicy)
 }
+
+// spec.registry.pullSecretName is cluster-defaultable: an instance that leaves
+// spec.image.imagePullSecrets nil inherits a single entry from the singleton,
+// an explicit list wins, and an explicit empty list opts out.
+func TestApplyClusterDefaults_PullSecretName(t *testing.T) {
+	t.Parallel()
+	hcd := &hermesv1.HermesClusterDefaults{}
+	hcd.Spec.Registry.PullSecretName = "ghcr-pull"
+
+	inherit := &hermesv1.HermesInstance{}
+	ApplyClusterDefaults(inherit, hcd)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "ghcr-pull"}}, inherit.Spec.Image.ImagePullSecrets)
+
+	explicit := &hermesv1.HermesInstance{}
+	explicit.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own-pull"}}
+	ApplyClusterDefaults(explicit, hcd)
+	assert.Equal(t, []corev1.LocalObjectReference{{Name: "own-pull"}}, explicit.Spec.Image.ImagePullSecrets,
+		"an explicit instance list wins over the cluster default")
+
+	optOut := &hermesv1.HermesInstance{}
+	optOut.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{}
+	ApplyClusterDefaults(optOut, hcd)
+	assert.Empty(t, optOut.Spec.Image.ImagePullSecrets,
+		"an explicit empty list opts out of the cluster default")
+	assert.NotNil(t, optOut.Spec.Image.ImagePullSecrets, "opt-out stays explicit after defaulting")
+
+	noDefault := &hermesv1.HermesInstance{}
+	ApplyClusterDefaults(noDefault, &hermesv1.HermesClusterDefaults{})
+	assert.Nil(t, noDefault.Spec.Image.ImagePullSecrets, "no cluster default leaves the field nil")
+}

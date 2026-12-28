@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -50,6 +51,9 @@ func ApplyClusterDefaults(inst *hermesv1.HermesInstance, hcd *hermesv1.HermesClu
 	}
 	if inst.Spec.Image.PullPolicy == "" {
 		inst.Spec.Image.PullPolicy = hcd.Spec.Image.PullPolicy
+	}
+	if inst.Spec.Image.ImagePullSecrets == nil && hcd.Spec.Registry.PullSecretName != "" {
+		inst.Spec.Image.ImagePullSecrets = []corev1.LocalObjectReference{{Name: hcd.Spec.Registry.PullSecretName}}
 	}
 
 	if inst.Spec.Storage.Persistence.Size == "" {

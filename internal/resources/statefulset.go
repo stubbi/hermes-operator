@@ -208,6 +208,7 @@ func BuildStatefulSet(inst *hermesv1.HermesInstance, extraInits []corev1.Contain
 		RuntimeClassName:              runtimeClassName(inst),
 		TopologySpreadConstraints:     inst.Spec.Availability.TopologySpreadConstraints,
 		ServiceAccountName:            ServiceAccountNameFor(inst),
+		ImagePullSecrets:              imagePullSecrets(inst),
 		Containers:                    []corev1.Container{c},
 		Volumes: []corev1.Volume{
 			{
@@ -430,6 +431,18 @@ func imageRef(inst *hermesv1.HermesInstance) string {
 		tag = "latest"
 	}
 	return fmt.Sprintf("%s:%s", repo, tag)
+}
+
+// imagePullSecrets returns a copy of the instance's pull secrets so the
+// StatefulSet never aliases the HermesInstance spec. An empty list and a nil
+// list both produce no pod imagePullSecrets.
+func imagePullSecrets(inst *hermesv1.HermesInstance) []corev1.LocalObjectReference {
+	if len(inst.Spec.Image.ImagePullSecrets) == 0 {
+		return nil
+	}
+	out := make([]corev1.LocalObjectReference, len(inst.Spec.Image.ImagePullSecrets))
+	copy(out, inst.Spec.Image.ImagePullSecrets)
+	return out
 }
 
 func pullPolicy(inst *hermesv1.HermesInstance) corev1.PullPolicy {

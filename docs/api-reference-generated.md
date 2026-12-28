@@ -565,6 +565,7 @@ _Appears in:_
 | `tag` _string_ | Tag is the container image tag. Either tag or digest must be set; there is<br />no default, because pinning to a mutable tag like :latest can silently pull<br />a broken upstream build. |  | Optional: \{\} <br /> |
 | `digest` _string_ | Digest overrides the tag with an image digest (e.g. sha256:abc...). When set<br />it takes precedence over the tag for the resolved image reference. |  | Optional: \{\} <br /> |
 | `pullPolicy` _string_ |  | IfNotPresent | Enum: [Always IfNotPresent Never] <br />Optional: \{\} <br /> |
+| `imagePullSecrets` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#localobjectreference-v1-core) array_ | ImagePullSecrets overrides the pull secrets added to the agent pod's<br />pod.spec.imagePullSecrets. When nil and the HermesClusterDefaults<br />singleton sets spec.registry.pullSecretName, the defaulting webhook<br />fills one entry from it. An explicit list, including an empty one,<br />wins over the cluster default. |  | Optional: \{\} <br /> |
 
 
 #### IngressSpec

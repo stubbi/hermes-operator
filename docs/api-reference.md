@@ -53,6 +53,7 @@ Selects the OCI image for the hermes-agent container.
 | `spec.image.repository` | `string` | `ghcr.io/stubbi/hermes-agent` | Container image repository. |
 | `spec.image.tag` | `string` | `latest` | Image tag. |
 | `spec.image.pullPolicy` | `string` (enum) | `IfNotPresent` | Image pull policy. Allowed values: `Always`, `IfNotPresent`, `Never`. |
+| `spec.image.imagePullSecrets` | `[]LocalObjectReference` | `nil` | Pull secrets added to the agent pod's `pod.spec.imagePullSecrets`. When nil and the `HermesClusterDefaults` singleton sets `spec.registry.pullSecretName`, the defaulting webhook fills one entry from it. An explicit list, including an empty list, wins over the cluster default. |
 
 ### spec.config
 
@@ -536,7 +537,7 @@ Image-pull secret hints applied when the instance does not override.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `spec.registry.pullSecretName` | `string` | `""` | When non-empty, added to every instance's `pod.spec.imagePullSecrets` (unless the instance overrides). |
+| `spec.registry.pullSecretName` | `string` | `""` | When non-empty, the defaulting webhook fills `spec.image.imagePullSecrets` on every instance with one entry of this name, so it lands in `pod.spec.imagePullSecrets`. An explicit `spec.image.imagePullSecrets` list on the instance, including an empty list, wins. |
 
 ### hcd spec.storage
 

@@ -60,6 +60,30 @@ spec:
                       Digest overrides the tag with an image digest (e.g. sha256:abc...). When set
                       it takes precedence over the tag for the resolved image reference.
                     type: string
+                  imagePullSecrets:
+                    description: |-
+                      ImagePullSecrets overrides the pull secrets added to the agent pod's
+                      pod.spec.imagePullSecrets. When nil and the HermesClusterDefaults
+                      singleton sets spec.registry.pullSecretName, the defaulting webhook
+                      fills one entry from it. An explicit list, including an empty one,
+                      wins over the cluster default.
+                    items:
+                      description: |-
+                        LocalObjectReference contains enough information to let you locate the
+                        referenced object inside the same namespace.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    type: array
                   pullPolicy:
                     default: IfNotPresent
                     enum:
