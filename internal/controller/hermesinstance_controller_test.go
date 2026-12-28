@@ -159,6 +159,76 @@ var _ = Describe("HermesInstance controller", func() {
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, sts)).To(Succeed())
 		Expect(sts.Generation).To(Equal(stsGenBefore), "STS generation must not bump on no-op reconcile")
 	})
+
+	It("honors spec.availability.terminationGracePeriodSeconds across reconciles", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: name, Namespace: namespace}
+		newInstance := func(grace *int64) *hermesv1.HermesInstance {
+			return &hermesv1.HermesInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+				Spec: hermesv1.HermesInstanceSpec{
+					Image: hermesv1.ImageSpec{
+						Repository: "ghcr.io/stubbi/hermes-agent",
+						Tag:        "v1.0.0",
+					},
+					Availability: hermesv1.AvailabilitySpec{TerminationGracePeriodSeconds: grace},
+				},
+			}
+		}
+		expectGrace := func(want int64) int64 {
+			sts := &appsv1.StatefulSet{}
+			EventuallyWithOffset(1, func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+				g.Expect(sts.Spec.Template.Spec.TerminationGracePeriodSeconds).To(HaveValue(Equal(want)))
+			}).Within(timeout).WithPolling(interval).Should(Succeed())
+			return sts.Generation
+		}
+		update := func(mutate func(*hermesv1.HermesInstance)) {
+			EventuallyWithOffset(1, func() error {
+				var cur hermesv1.HermesInstance
+				if err := k8sClient.Get(ctx, key, &cur); err != nil {
+					return err
+				}
+				mutate(&cur)
+				return k8sClient.Update(ctx, &cur)
+			}).Within(timeout).WithPolling(interval).Should(Succeed())
+		}
+
+		By("rejecting a negative value at admission")
+		err := k8sClient.Create(ctx, newInstance(Ptr(int64(-1))))
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want Invalid, got %v", err)
+		Expect(err).To(MatchError(ContainSubstring("spec.availability.terminationGracePeriodSeconds")))
+
+		By("defaulting to 30 when unset")
+		Expect(k8sClient.Create(ctx, newInstance(nil))).To(Succeed())
+		expectGrace(30)
+
+		By("applying an override")
+		update(func(cur *hermesv1.HermesInstance) {
+			cur.Spec.Availability.TerminationGracePeriodSeconds = Ptr(int64(120))
+		})
+		generation := expectGrace(120)
+
+		By("leaving the StatefulSet alone on a later no-op reconcile")
+		update(func(cur *hermesv1.HermesInstance) {
+			if cur.Annotations == nil {
+				cur.Annotations = map[string]string{}
+			}
+			cur.Annotations["test.example.com/poke"] = time.Now().String()
+		})
+		Consistently(func(g Gomega) {
+			sts := &appsv1.StatefulSet{}
+			g.Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+			g.Expect(sts.Generation).To(Equal(generation))
+			g.Expect(sts.Spec.Template.Spec.TerminationGracePeriodSeconds).To(HaveValue(Equal(int64(120))))
+		}).WithTimeout(2 * time.Second).WithPolling(interval).Should(Succeed())
+
+		By("going back to 30 when the field is removed")
+		update(func(cur *hermesv1.HermesInstance) {
+			cur.Spec.Availability.TerminationGracePeriodSeconds = nil
+		})
+		expectGrace(30)
+	})
 })
 
 var _ = Describe("HermesInstance: full subsystems", func() {

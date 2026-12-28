@@ -165,6 +165,7 @@ fields only: explicit values on the instance always win.
 | **Scalable** | Optional HPA via `spec.availability.hpa` | StatefulSet retained for identity through restarts. |
 | **Scalable** | Optional `topologySpreadConstraints` | Sane defaults plus `spec.availability.topologySpreadConstraints` override. |
 | **Resilient** | PodDisruptionBudget auto-managed when `replicas > 1` | |
+| **Resilient** | Configurable pod termination grace period | `spec.availability.terminationGracePeriodSeconds`, 30 when unset. See [API reference](docs/api-reference.md#specavailabilityterminationgraceperiodseconds). |
 | **Resilient** | Finalizer-driven backup-on-delete | `r.Patch` (JSON patch) for finalizer mutations, never `r.Update`. |
 | **Resilient** | Zombie-process reaper | s6-overlay `/init` as PID 1 reaps zombies; `shareProcessNamespace: false` by default (its `/init` must be PID 1). |
 | **Backup / Restore** | S3-compatible backups | Scheduled, on-delete, pre-update. restic snapshots (deduplicated, compressed, encrypted). |
