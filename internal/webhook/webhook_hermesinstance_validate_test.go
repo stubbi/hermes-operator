@@ -36,7 +36,7 @@ func TestValidator_RuntimeSetWarnsDeprecated(t *testing.T) {
 		Spec: hermesv1.HermesInstanceSpec{
 			Image:   hermesv1.ImageSpec{Repository: "x"},
 			Storage: hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "1Gi"}},
-			Runtime: hermesv1.RuntimeSpec{Python: "3.11"}, // any non-zero value
+			Runtime: hermesv1.RuntimeSpec{Python: "3.12"}, // any value that is not a schema default
 		},
 	}
 	warns, err := v.ValidateCreate(context.Background(), inst)
@@ -65,6 +65,45 @@ func TestValidator_NoRuntimeNoDeprecationWarning(t *testing.T) {
 	for _, w := range warns {
 		assert.NotContains(t, w, "spec.runtime is deprecated",
 			"unset spec.runtime must not warn")
+	}
+}
+
+func TestValidator_RuntimeSchemaDefaultsDoNotWarn(t *testing.T) {
+	t.Parallel()
+	// What the API server stores for an instance without spec.runtime once the
+	// defaulting webhook has changed it.
+	defaulted := func() hermesv1.RuntimeSpec {
+		return hermesv1.RuntimeSpec{
+			Python:  "3.11",
+			UV:      hermesv1.UVSpec{Enabled: Ptr(true)},
+			FFmpeg:  hermesv1.FFmpegSpec{Enabled: Ptr(true)},
+			Ripgrep: hermesv1.RipgrepSpec{Enabled: Ptr(true)},
+		}
+	}
+	cases := map[string]struct {
+		change func(*hermesv1.RuntimeSpec)
+		warns  bool
+	}{
+		"only schema defaults": {func(*hermesv1.RuntimeSpec) {}, false},
+		"ffmpeg disabled":      {func(r *hermesv1.RuntimeSpec) { r.FFmpeg.Enabled = Ptr(false) }, true},
+		"extra packages":       {func(r *hermesv1.RuntimeSpec) { r.ExtraPipPackages = []string{"httpx"} }, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := &hermesv1.HermesInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: "demo"},
+				Spec: hermesv1.HermesInstanceSpec{
+					Image:   hermesv1.ImageSpec{Repository: "x"},
+					Storage: hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "1Gi"}},
+					Runtime: defaulted(),
+				},
+			}
+			tc.change(&inst.Spec.Runtime)
+			warns, err := (&HermesInstanceValidator{}).ValidateCreate(context.Background(), inst)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.warns, strings.Contains(strings.Join(warns, " "), "spec.runtime is deprecated"), "warnings: %v", warns)
+		})
 	}
 }
 
