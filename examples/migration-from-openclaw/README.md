@@ -47,8 +47,9 @@ kubectl create namespace agents
 
 kubectl create secret generic oc-s3-creds \
   -n agents \
-  --from-literal=accessKey=REPLACE \
-  --from-literal=secretKey=REPLACE
+  --from-literal=S3_ACCESS_KEY_ID=REPLACE \
+  --from-literal=S3_SECRET_ACCESS_KEY=REPLACE \
+  --from-literal=RESTIC_PASSWORD=REPLACE
 
 kubectl apply -n agents -f from-backup.yaml
 kubectl logs -f -n agents migrated-from-backup-0 \
