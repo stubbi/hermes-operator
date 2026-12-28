@@ -4881,8 +4881,10 @@ spec:
                         type: string
                     type: object
                   metrics:
-                    description: MetricsSpec controls the agent's Prometheus metrics
-                      endpoint.
+                    description: |-
+                      MetricsSpec controls the metrics port of the instance. The agent has no
+                      /metrics endpoint of its own: a sidecar has to serve it on a container port
+                      named "metrics".
                     properties:
                       enabled:
                         default: true
@@ -4913,7 +4915,9 @@ spec:
                         type: object
                       port:
                         default: 9090
-                        description: Port for the /metrics endpoint.
+                        description: |-
+                          Port of the Service for metrics. It targets the container port named
+                          "metrics".
                         format: int32
                         maximum: 65535
                         minimum: 1
@@ -4921,8 +4925,8 @@ spec:
                       secure:
                         default: false
                         description: |-
-                          Secure: when true, /metrics requires bearer-token auth and uses HTTPS.
-                          The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440).
+                          Secure: when true, the ServiceMonitor scrapes over HTTPS. The container
+                          behind the port has to serve HTTPS then.
                         type: boolean
                     type: object
                   prometheusRule:
@@ -7163,7 +7167,9 @@ spec:
                       allowedIngressNamespaces:
                         description: |-
                           AllowedIngressNamespaces is the set of additional namespaces (beyond the
-                          instance's own) whose pods may connect to the agent's exposed ports.
+                          instance's own) whose pods may connect to the agent's exposed ports. With
+                          observability.serviceMonitor enabled they may also scrape the container
+                          port named "metrics".
                         items:
                           type: string
                         type: array
