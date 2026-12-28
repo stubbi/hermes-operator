@@ -30,10 +30,12 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
@@ -310,6 +312,70 @@ var _ = Describe("HermesInstance: full subsystems", func() {
 			g.Expect(sts.Spec.Replicas).ToNot(BeNil())
 			g.Expect(*sts.Spec.Replicas).To(Equal(int32(0)))
 		}).Within(timeout).WithPolling(interval).Should(Succeed())
+	})
+
+	It("reports Ready only for the spec that is rolled out, and not while suspended", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: name, Namespace: namespace}
+		inst := maximalInstance(name, namespace)
+		Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+
+		// ready returns "<status>/<reason>" once the condition is about the current spec.
+		ready := func() string {
+			var cur hermesv1.HermesInstance
+			if err := k8sClient.Get(ctx, key, &cur); err != nil {
+				return err.Error()
+			}
+			c := meta.FindStatusCondition(cur.Status.Conditions, hermesv1.ConditionTypeReady)
+			if c == nil || c.ObservedGeneration != cur.Generation {
+				return "not reported yet"
+			}
+			return string(c.Status) + "/" + c.Reason
+		}
+		// envtest runs no StatefulSet controller, so report the finished rollout here.
+		finishRollout := func(revision string) {
+			GinkgoHelper()
+			Eventually(func() error {
+				sts := &appsv1.StatefulSet{}
+				if err := k8sClient.Get(ctx, key, sts); err != nil {
+					return err
+				}
+				sts.Status = appsv1.StatefulSetStatus{
+					ObservedGeneration: sts.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1,
+					CurrentReplicas: 1, CurrentRevision: revision, UpdateRevision: revision,
+				}
+				return k8sClient.Status().Update(ctx, sts)
+			}).Within(timeout).WithPolling(interval).Should(Succeed())
+		}
+		change := func(mutate func(*hermesv1.HermesInstance)) {
+			GinkgoHelper()
+			var cur hermesv1.HermesInstance
+			Expect(k8sClient.Get(ctx, key, &cur)).To(Succeed())
+			patch := client.MergeFrom(cur.DeepCopy())
+			mutate(&cur)
+			Expect(k8sClient.Patch(ctx, &cur, patch)).To(Succeed())
+		}
+		within := func(want string) {
+			GinkgoHelper()
+			Eventually(ready).Within(timeout).WithPolling(interval).Should(Equal(want))
+		}
+
+		within("False/StatefulSetNotReady")
+		finishRollout("a")
+		within("True/AllSubsystemsReady")
+
+		By("changing the pod template: the pod that is ready still runs the old one")
+		change(func(i *hermesv1.HermesInstance) {
+			i.Spec.Env = append(i.Spec.Env, corev1.EnvVar{Name: "ROLL", Value: "2"})
+		})
+		within("False/StatefulSetNotReady")
+		Consistently(ready).WithTimeout(2 * time.Second).WithPolling(interval).Should(Equal("False/StatefulSetNotReady"))
+		finishRollout("b")
+		within("True/AllSubsystemsReady")
+
+		By("suspending")
+		change(func(i *hermesv1.HermesInstance) { i.Spec.Suspended = true })
+		within("False/Suspended")
 	})
 
 	It("deletes the Ingress when spec.networking.ingress.enabled is flipped to false", func() {
