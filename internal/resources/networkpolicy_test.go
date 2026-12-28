@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
@@ -106,6 +107,50 @@ func TestBuildNetworkPolicy_AllowedIngressNamespacesAndCIDRs(t *testing.T) {
 	}
 	assert.True(t, sawNS, "expected ingress rule for namespace prometheus")
 	assert.True(t, sawCIDR, "expected ingress rule for CIDR 10.0.0.0/8")
+}
+
+func TestBuildNetworkPolicy_ScrapeRule(t *testing.T) {
+	t.Parallel()
+	metricsPort := intstr.FromString("metrics")
+	for name, tc := range map[string]struct {
+		serviceMonitor, metrics *bool
+		namespaces              []string
+		open                    bool
+	}{
+		"ServiceMonitor and a listed namespace": {Ptr(true), nil, []string{"monitoring", "other"}, true},
+		"no namespace listed":                   {Ptr(true), nil, nil, false},
+		"ServiceMonitor not set":                {nil, Ptr(true), []string{"monitoring"}, false},
+		"ServiceMonitor disabled":               {Ptr(false), Ptr(true), []string{"monitoring"}, false},
+		"metrics disabled":                      {Ptr(true), Ptr(false), []string{"monitoring"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"}}
+			inst.Spec.Security.NetworkPolicy.AllowedIngressNamespaces = tc.namespaces
+			inst.Spec.Security.NetworkPolicy.AllowedIngressCIDRs = []string{"10.0.0.0/8"}
+			inst.Spec.Observability.ServiceMonitor.Enabled = tc.serviceMonitor
+			inst.Spec.Observability.Metrics.Enabled = tc.metrics
+
+			var peers [][]networkingv1.NetworkPolicyPeer
+			for _, rule := range BuildNetworkPolicy(inst).Spec.Ingress {
+				for _, p := range rule.Ports {
+					if *p.Port == metricsPort {
+						peers = append(peers, rule.From)
+					}
+				}
+			}
+			if !tc.open {
+				assert.Empty(t, peers)
+				return
+			}
+			// Neither the instance's own namespace nor a CIDR gets the port.
+			assert.Equal(t, [][]networkingv1.NetworkPolicyPeer{{{NamespaceSelector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key: "kubernetes.io/metadata.name", Operator: metav1.LabelSelectorOpIn, Values: tc.namespaces,
+				}},
+			}}}}, peers)
+		})
+	}
 }
 
 func TestBuildNetworkPolicy_AdditionalEgress(t *testing.T) {

@@ -452,7 +452,9 @@ type NetworkPolicySpec struct {
 	EgressPolicy EgressPolicy `json:"egressPolicy,omitempty"`
 
 	// AllowedIngressNamespaces is the set of additional namespaces (beyond the
-	// instance's own) whose pods may connect to the agent's exposed ports.
+	// instance's own) whose pods may connect to the agent's exposed ports. With
+	// observability.serviceMonitor enabled they may also scrape the container
+	// port named "metrics".
 	// +listType=set
 	// +optional
 	AllowedIngressNamespaces []string `json:"allowedIngressNamespaces,omitempty"`
@@ -682,21 +684,24 @@ type ObservabilitySpec struct {
 	Logging LoggingSpec `json:"logging,omitempty"`
 }
 
-// MetricsSpec controls the agent's Prometheus metrics endpoint.
+// MetricsSpec controls the metrics port of the instance. The agent has no
+// /metrics endpoint of its own: a sidecar has to serve it on a container port
+// named "metrics".
 type MetricsSpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Port for the /metrics endpoint.
+	// Port of the Service for metrics. It targets the container port named
+	// "metrics".
 	// +kubebuilder:default=9090
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	Port int32 `json:"port,omitempty"`
 
-	// Secure: when true, /metrics requires bearer-token auth and uses HTTPS.
-	// The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440).
+	// Secure: when true, the ServiceMonitor scrapes over HTTPS. The container
+	// behind the port has to serve HTTPS then.
 	// +kubebuilder:default=false
 	// +optional
 	Secure *bool `json:"secure,omitempty"`

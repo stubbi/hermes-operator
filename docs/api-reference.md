@@ -146,7 +146,7 @@ Controls per-instance NetworkPolicy creation (default-deny baseline + selective 
 | `spec.security.networkPolicy.enabled` | `*bool` | `true` | When true, the operator creates a deny-all NetworkPolicy plus selective allow rules: DNS egress, port-443 egress (unless `egressPolicy: Allowlist`), and Service ingress from the same namespace. |
 | `spec.security.networkPolicy.allowDNS` | `*bool` | `true` | Emits a standard DNS egress rule (UDP+TCP port 53 to any peer). Disable only when CoreDNS is reachable via a different transport (e.g. node-local DNS via hostNetwork). |
 | `spec.security.networkPolicy.egressPolicy` | `string` (enum) | `""` (behaves as `Open`; inherits from HermesClusterDefaults) | `Open` keeps the TCP/443 any-destination egress baseline. `Allowlist` drops it (and the per-gateway any-destination TCP/443 rule), leaving only DNS, `allowedEgressCIDRs`, `additionalEgress` and in-cluster sibling rules; model APIs, gateway platforms and the Tailscale control plane must then be allowed explicitly. See [conventions](conventions.md#well-known-egress-endpoints). |
-| `spec.security.networkPolicy.allowedIngressNamespaces` | `[]string` (listType=set) | `[]` | Additional namespaces whose pods may connect to the agent's exposed ports (beyond the instance's own namespace). |
+| `spec.security.networkPolicy.allowedIngressNamespaces` | `[]string` (listType=set) | `[]` | Additional namespaces whose pods may connect to the agent's exposed ports (beyond the instance's own namespace). With `spec.observability.serviceMonitor.enabled`, only the namespaces listed here may scrape the container port named `metrics`. |
 | `spec.security.networkPolicy.allowedIngressCIDRs` | `[]string` (listType=set) | `[]` | CIDRs that may connect to the agent's exposed ports. |
 | `spec.security.networkPolicy.allowedEgressCIDRs` | `[]string` (listType=set) | `[]` | CIDRs the agent may connect to in addition to operator-built defaults (DNS, plus port 443 under `egressPolicy: Open`). |
 | `spec.security.networkPolicy.additionalEgress` | `[]networkingv1.NetworkPolicyEgressRule` | `[]` | User-supplied egress rules appended verbatim to the generated NetworkPolicy. |
@@ -236,9 +236,37 @@ Controls metrics exposure, Prometheus Operator integration, and logging configur
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `spec.observability.metrics.enabled` | `*bool` | `true` | When true, the agent container exposes a `/metrics` endpoint. |
-| `spec.observability.metrics.port` | `int32` | `9090` | Port for the `/metrics` endpoint (1-65535). |
-| `spec.observability.metrics.secure` | `*bool` | `false` | When true, `/metrics` requires bearer-token auth and uses HTTPS. The ServiceMonitor scheme/scrape settings must agree (see lesson #435/#440). |
+| `spec.observability.metrics.enabled` | `*bool` | `true` | When true, the Service gets a port `metrics` that targets the container port named `metrics`. |
+| `spec.observability.metrics.port` | `int32` | `9090` | Port of the Service (1-65535). The container may listen on another one. |
+| `spec.observability.metrics.secure` | `*bool` | `false` | When true, the ServiceMonitor scrapes over HTTPS. The container behind the port has to serve HTTPS then. |
+
+The agent has no `/metrics` endpoint of its own. For Prometheus to get anything, a container in the pod must serve `/metrics` on a port named `metrics`, for example an exporter in `spec.sidecars`:
+
+```yaml
+spec:
+  sidecars:
+    - name: exporter
+      image: example.com/my-exporter:v1.0.0
+      ports:
+        - name: metrics
+          containerPort: 9090
+  security:
+    networkPolicy:
+      allowedIngressNamespaces: [monitoring] # where Prometheus runs
+  observability:
+    serviceMonitor:
+      enabled: true
+```
+
+With `spec.observability.prometheusRule.enabled` as well:
+
+| The pod has | Prometheus shows |
+|---|---|
+| no container port named `metrics` | no target, and `HermesMetricsDown` cannot fire |
+| the port, but nothing answers on it, or Prometheus runs in a namespace that is not listed | a target that is down, and `HermesMetricsDown` fires after 5 minutes |
+| an exporter that answers on it | a target that is up |
+
+List the namespace of the instance as well if Prometheus runs there. `allowedIngressCIDRs` does not open the metrics port.
 
 #### spec.observability.serviceMonitor
 

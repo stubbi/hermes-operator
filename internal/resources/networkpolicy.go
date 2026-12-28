@@ -95,7 +95,34 @@ func buildIngressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPoli
 		})
 	}
 
-	return rules
+	return append(rules, buildScrapeRules(inst)...)
+}
+
+// buildScrapeRules opens the metrics port for the namespaces in
+// allowedIngressNamespaces when the operator creates a ServiceMonitor. Like the
+// Service, it names the container port: a pod without a port called "metrics"
+// gets nothing opened.
+func buildScrapeRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPolicyIngressRule {
+	namespaces := inst.Spec.Security.NetworkPolicy.AllowedIngressNamespaces
+	if len(namespaces) == 0 ||
+		!BoolValue(inst.Spec.Observability.ServiceMonitor.Enabled) ||
+		!BoolValueOrDefault(inst.Spec.Observability.Metrics.Enabled, true) {
+		return nil
+	}
+	return []networkingv1.NetworkPolicyIngressRule{{
+		From: []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key:      "kubernetes.io/metadata.name",
+					Operator: metav1.LabelSelectorOpIn,
+					Values:   namespaces,
+				}},
+			},
+		}},
+		Ports: []networkingv1.NetworkPolicyPort{
+			{Protocol: Ptr(corev1.ProtocolTCP), Port: Ptr(intstr.FromString(MetricsPortName))},
+		},
+	}}
 }
 
 func buildEgressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPolicyEgressRule {

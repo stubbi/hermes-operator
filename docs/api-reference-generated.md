@@ -682,7 +682,9 @@ _Appears in:_
 
 
 
-MetricsSpec controls the agent's Prometheus metrics endpoint.
+MetricsSpec controls the metrics port of the instance. The agent has no
+/metrics endpoint of its own: a sidecar has to serve it on a container port
+named "metrics".
 
 
 
@@ -693,8 +695,8 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ |  | true | Optional: \{\} <br /> |
-| `port` _integer_ | Port for the /metrics endpoint. | 9090 | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
-| `secure` _boolean_ | Secure: when true, /metrics requires bearer-token auth and uses HTTPS.<br />The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440). | false | Optional: \{\} <br /> |
+| `port` _integer_ | Port of the Service for metrics. It targets the container port named<br />"metrics". | 9090 | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `secure` _boolean_ | Secure: when true, the ServiceMonitor scrapes over HTTPS. The container<br />behind the port has to serve HTTPS then. | false | Optional: \{\} <br /> |
 | `grafanaDashboard` _[GrafanaDashboardSpec](#grafanadashboardspec)_ | GrafanaDashboard configures auto-provisioned Grafana dashboard ConfigMaps<br />(operator overview + per-instance). When enabled, the operator emits<br />ConfigMaps labeled grafana_dashboard="1" so the Grafana sidecar provisioner<br />picks them up automatically. |  | Optional: \{\} <br /> |
 
 
@@ -858,7 +860,7 @@ _Appears in:_
 | `enabled` _boolean_ | Enabled: when true (the default), the operator creates a deny-all<br />NetworkPolicy plus selective allow rules (DNS + 443 egress + Service ingress<br />from the same namespace). | true | Optional: \{\} <br /> |
 | `allowDNS` _boolean_ | AllowDNS: emit the standard DNS egress rule (UDP+TCP 53 to any peer).<br />Default true. Disable only when CoreDNS is reachable via a different<br />transport (e.g. node-local DNS via hostNetwork). | true | Optional: \{\} <br /> |
 | `egressPolicy` _[EgressPolicy](#egresspolicy)_ | EgressPolicy selects the egress baseline. Open (the default when unset)<br />allows TCP/443 to any destination, which the agent relies on for model<br />APIs, chat gateways and the Tailscale control plane. Allowlist removes<br />that any-destination rule; only DNS, allowedEgressCIDRs, additionalEgress<br />and in-cluster sibling rules remain, so every external endpoint the agent<br />needs must be listed explicitly. When unset, inherits from<br />HermesClusterDefaults spec.security.networkPolicy.egressPolicy. |  | Enum: [Open Allowlist] <br />Optional: \{\} <br /> |
-| `allowedIngressNamespaces` _string array_ | AllowedIngressNamespaces is the set of additional namespaces (beyond the<br />instance's own) whose pods may connect to the agent's exposed ports. |  | Optional: \{\} <br /> |
+| `allowedIngressNamespaces` _string array_ | AllowedIngressNamespaces is the set of additional namespaces (beyond the<br />instance's own) whose pods may connect to the agent's exposed ports. With<br />observability.serviceMonitor enabled they may also scrape the container<br />port named "metrics". |  | Optional: \{\} <br /> |
 | `allowedIngressCIDRs` _string array_ | AllowedIngressCIDRs is the set of CIDRs that may connect to the agent's<br />exposed ports. |  | Optional: \{\} <br /> |
 | `allowedEgressCIDRs` _string array_ | AllowedEgressCIDRs is the set of CIDRs the agent may connect to in addition<br />to the operator-built defaults (DNS, plus TCP/443 under egressPolicy Open). |  | Optional: \{\} <br /> |
 | `additionalEgress` _[NetworkPolicyEgressRule](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#networkpolicyegressrule-v1-networking) array_ | AdditionalEgress is a list of user-supplied egress rules appended verbatim<br />to the generated NetworkPolicy. |  | Optional: \{\} <br /> |

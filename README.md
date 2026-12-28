@@ -156,7 +156,7 @@ fields only: explicit values on the instance always win.
 | **Secure** | Per-CRD validating + defaulting webhooks | Plus warnings on unknown config keys and unresolvable gateway tokens. |
 | **Secure** | RBAC aggregation labels | `kubectl auth can-i create hermesinstances --as=jane` works out of the box. |
 | **Secure** | Image signing + SBOM | Cosign keyless OIDC, SPDX SBOM on every release. |
-| **Observable** | Prometheus metrics + ServiceMonitor | Per-controller, per-instance, per-subsystem. `metrics.secure` consistent. |
+| **Observable** | Prometheus metrics + ServiceMonitor | The operator can serve its own metrics (chart value `metrics.enabled`). For an instance, a sidecar has to serve `/metrics`, see [API reference](docs/api-reference.md#specobservabilitymetrics). |
 | **Observable** | [Grafana dashboard](docs/grafana/) | Ships as JSON. Variables: `namespace`, `instance`. |
 | **Observable** | Exhaustive [condition catalogue](docs/conditions.md) | Every condition × every reason code, documented and stable. |
 | **Multi-platform** | Telegram / Discord / Slack / WhatsApp / Signal gateways | First-class `spec.gateways.*` sections, secret-rotation-friendly. |
