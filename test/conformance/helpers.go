@@ -74,6 +74,7 @@ func clientcmdPath() string {
 func newClient() client.Client {
 	cfg, err := clientcmd.BuildConfigFromFlags("", clientcmdPath())
 	Expect(err).ToNot(HaveOccurred())
+	cfg.QPS = -1 // no client-side limit: failure injection must outpace the operator
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(hermesv1.AddToScheme(scheme))

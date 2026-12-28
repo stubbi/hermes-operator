@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -52,4 +53,18 @@ var _ = AfterSuite(func() {
 	if suiteCancel != nil {
 		suiteCancel()
 	}
+})
+
+// The make targets set CONFORMANCE_REQUIRED. A focus that matches nothing, a
+// missing cluster and specs that all skip themselves end in "ok" for go test, so
+// without this check a category can look qualified without a single assertion.
+var _ = ReportAfterSuite("at least one spec was executed", func(report Report) {
+	if os.Getenv("CONFORMANCE_REQUIRED") == "" {
+		return
+	}
+	specs := report.SpecReports.WithLeafNodeType(types.NodeTypeIt)
+	skipped := specs.CountWithState(types.SpecStateSkipped | types.SpecStatePending)
+	Expect(len(specs)-skipped).To(BeNumerically(">", 0),
+		"focus %q selected %d of %d specs and executed none", report.SuiteConfig.FocusStrings,
+		report.PreRunStats.SpecsThatWillRun, report.PreRunStats.TotalSpecs)
 })
