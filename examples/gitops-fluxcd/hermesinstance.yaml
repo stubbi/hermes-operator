@@ -5,18 +5,16 @@ metadata:
 spec:
   image:
     repository: ghcr.io/stubbi/hermes-agent
-    tag: "v2026.5.29.2"
+    tag: "v0.16.0"
   storage:
     persistence:
       enabled: true
       size: 10Gi
   config:
     mergeMode: merge
-    raw: |
+    raw:
       logging:
         level: info
-  runtime:
-    python: "3.11"
   selfConfigure:
     enabled: true
     allowedActions: [skills, config, envVars, workspaceFiles, profiles]
