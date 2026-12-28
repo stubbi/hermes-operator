@@ -56,7 +56,9 @@ func TestBuildGatewayEnv_Telegram(t *testing.T) {
 	assert.Equal(t, "tg-secret", tok.ValueFrom.SecretKeyRef.Name)
 	assert.Equal(t, "token", tok.ValueFrom.SecretKeyRef.Key)
 
-	allowed, ok := byName["TELEGRAM_ALLOWED_USER_IDS"]
+	// The name hermes-agent checks senders against. Any other name leaves the
+	// listed users refused.
+	allowed, ok := byName["TELEGRAM_ALLOWED_USERS"]
 	assert.True(t, ok)
 	assert.Equal(t, "42,1337", allowed.Value)
 
@@ -104,6 +106,27 @@ func TestBuildGatewayEnv_Slack_AllThreeRefs(t *testing.T) {
 	assert.True(t, names["SLACK_BOT_TOKEN"])
 	assert.True(t, names["SLACK_APP_TOKEN"])
 	assert.True(t, names["SLACK_SIGNING_SECRET"])
+}
+
+func TestBuildGatewayEnv_Signal(t *testing.T) {
+	inst := instWithGateways(hermesv1.GatewaysSpec{
+		Signal: hermesv1.SignalGatewaySpec{
+			Enabled:              Ptr(true),
+			PhoneNumberSecretRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "sig"}, Key: "phoneNumber"},
+			AuthTokenSecretRef:   &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "sig"}, Key: "authToken"},
+		},
+	})
+	byName := map[string]corev1.EnvVar{}
+	for _, e := range BuildGatewayEnv(inst) {
+		byName[e.Name] = e
+	}
+	// hermes-agent enables Signal only when SIGNAL_ACCOUNT and SIGNAL_HTTP_URL
+	// are both set; the URL comes from spec.env.
+	account, ok := byName["SIGNAL_ACCOUNT"]
+	assert.True(t, ok)
+	assert.NotNil(t, account.ValueFrom)
+	assert.Equal(t, "sig", account.ValueFrom.SecretKeyRef.Name)
+	assert.Equal(t, "phoneNumber", account.ValueFrom.SecretKeyRef.Key)
 }
 
 func TestBuildGatewayEnv_Disabled(t *testing.T) {

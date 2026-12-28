@@ -188,6 +188,8 @@ kubectl get hermesinstance my-agent -o json \
 
 This shows only the fields the SelfConfig controller has written. FluxCD, Argo CD, or your own `kubectl apply` still own their respective paths: no conflicts unless two managers claim the same path.
 
+Requests add up: skills and variables from earlier requests stay when a later request is applied, and a later request can change a variable that an earlier one set. Deleting a request does not take its skills or variables back. To remove one, edit the parent instance.
+
 ## Forcing ownership
 
 If a conflict is detected (another manager already owns a path you want to write), the controller marks the SelfConfig `Denied` with reason `SSAConflict`. To override:

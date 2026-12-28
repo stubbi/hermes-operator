@@ -1,7 +1,7 @@
 # OCI-registry auto-update with rollback
 
 Auto-update polls the OCI registry on a `pollInterval`, picks the highest
-tag in the channel (here, `1.x`: anything `1.*.*`), takes a pre-update
+tag in the channel (here, `0.x`: anything `0.*.*`), takes a pre-update
 backup, and rolls the StatefulSet forward. If the new image fails
 readiness probes more than `probeFailureThreshold` times within the
 deadline, the operator rolls back automatically and records the failed
@@ -14,8 +14,9 @@ kubectl create namespace agents
 
 kubectl create secret generic hermes-s3-creds \
   -n agents \
-  --from-literal=accessKey=REPLACE \
-  --from-literal=secretKey=REPLACE
+  --from-literal=S3_ACCESS_KEY_ID=REPLACE \
+  --from-literal=S3_SECRET_ACCESS_KEY=REPLACE \
+  --from-literal=RESTIC_PASSWORD=REPLACE
 ```
 
 A reachable S3 bucket is required because `backupBeforeUpdate: true`
@@ -32,45 +33,32 @@ kubectl apply -n agents -f hermesinstance.yaml
 ## Watching it roll forward
 
 ```bash
-kubectl get hi auto-update -n agents -w
-# NAME           READY   PHASE          IMAGE                                 AGE
-# auto-update    True    Ready          ghcr.io/stubbi/hermes-agent:v2026.5.29.2     2m
-# auto-update    False   Rolling        ghcr.io/stubbi/hermes-agent:v2026.5.29.2     3h
-# auto-update    True    Ready          ghcr.io/stubbi/hermes-agent:1.4.3     3h1m
+kubectl get hi auto-update -n agents \
+  -o jsonpath='{.status.conditions[?(@.type=="AutoUpdated")]}' | jq
+# reason UpToDate         no newer tag in the channel
+# reason RolloutInFlight  the pre-update backup is done, the new tag is rolling out
+# reason Confirmed        the new tag passed its readiness probe
 
 kubectl get hi auto-update -n agents \
   -o jsonpath='{.status.autoUpdate}' | jq
-# {
-#   "currentTag":         "1.4.3",
-#   "lastConfirmedTag":   "1.4.3",
-#   "lastCheckedAt":      "2026-05-12T13:00:00Z",
-#   "targetTag":          "",
-#   "lastFailedTag":      ""
-# }
+# currentTag, targetTag, lastSuccessTag, lastFailedTag, lastCheckTime
 ```
+
+`v0.16.0` is the only version published so far, so this example reports
+`UpToDate` until the next one.
 
 ## Forcing a rollback test
 
-To verify the rollback path without a real failure, point the channel at a
-tag that you know will not become ready (for example, a tag whose entry
-point exits immediately):
+To verify the rollback path, use a registry you control. Copy the agent image
+there as `v0.16.0`, and push an image that never becomes ready (for example,
+one whose entry point exits immediately) under a higher version, such as
+`v0.16.1`. Then point both `spec.image.repository` and
+`spec.autoUpdate.source.registry` at that repository: tags are listed from
+`source.registry`, and the image is pulled from `spec.image.repository`.
 
-```bash
-kubectl patch hi auto-update -n agents --type=merge -p '{
-  "spec": {
-    "autoUpdate": {
-      "source": {
-        "registry": "ghcr.io/stubbi/hermes-agent",
-        "channel":  "broken-1.x"
-      }
-    }
-  }
-}'
-```
-
-Within `pollInterval * 2`, the operator rolls forward to
-`broken-1.x.latest`, sees the probe failures, rolls back, and surfaces
-`AutoUpdateRolledBack=True` (reason `RolledBackFrom_<tag>`).
+At the next poll the operator rolls forward to `v0.16.1`, sees the probe
+failures, rolls back, and surfaces `AutoUpdateRolledBack=True`. The channel is a
+semver range, so a tag that is not a version (`broken-1.x`) cannot be selected.
 
 ## Clearing a suppressed failure
 
