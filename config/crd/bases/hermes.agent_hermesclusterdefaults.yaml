@@ -87,8 +87,9 @@ spec:
                 description: Networking defaults Service kind + NetworkPolicy enablement.
                 properties:
                   networkPolicy:
-                    description: NetworkPolicyDefaults defaults whether per-instance
-                      NetworkPolicies are created.
+                    description: |-
+                      NetworkPolicy is an alias of spec.security.networkPolicy. A field that is
+                      set in both places is taken from spec.security.networkPolicy.
                     properties:
                       allowDNS:
                         type: boolean

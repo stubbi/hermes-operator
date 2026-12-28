@@ -72,14 +72,18 @@ func ApplyClusterDefaults(inst *hermesv1.HermesInstance, hcd *hermesv1.HermesClu
 	if inst.Spec.Security.RBAC.Annotations == nil {
 		inst.Spec.Security.RBAC.Annotations = hcd.Spec.Security.ServiceAccount.Annotations
 	}
-	if inst.Spec.Security.NetworkPolicy.Enabled == nil {
-		inst.Spec.Security.NetworkPolicy.Enabled = hcd.Spec.Security.NetworkPolicy.Enabled
-	}
-	if inst.Spec.Security.NetworkPolicy.AllowDNS == nil {
-		inst.Spec.Security.NetworkPolicy.AllowDNS = hcd.Spec.Security.NetworkPolicy.AllowDNS
-	}
-	if inst.Spec.Security.NetworkPolicy.EgressPolicy == "" {
-		inst.Spec.Security.NetworkPolicy.EgressPolicy = hcd.Spec.Security.NetworkPolicy.EgressPolicy
+	// The cluster defaults have two places for the same fields. Each step fills
+	// only what is still unset, so security wins over networking, field by field.
+	for _, np := range []hermesv1.NetworkPolicyDefaults{hcd.Spec.Security.NetworkPolicy, hcd.Spec.Networking.NetworkPolicy} {
+		if inst.Spec.Security.NetworkPolicy.Enabled == nil {
+			inst.Spec.Security.NetworkPolicy.Enabled = np.Enabled
+		}
+		if inst.Spec.Security.NetworkPolicy.AllowDNS == nil {
+			inst.Spec.Security.NetworkPolicy.AllowDNS = np.AllowDNS
+		}
+		if inst.Spec.Security.NetworkPolicy.EgressPolicy == "" {
+			inst.Spec.Security.NetworkPolicy.EgressPolicy = np.EgressPolicy
+		}
 	}
 	if inst.Spec.Security.CABundle.ConfigMapName == "" && inst.Spec.Security.CABundle.SecretName == "" {
 		inst.Spec.Security.CABundle = hcd.Spec.Security.CABundle

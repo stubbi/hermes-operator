@@ -147,6 +147,8 @@ type NetworkingDefaults struct {
 	// +optional
 	Service ServiceDefaults `json:"service,omitempty"`
 
+	// NetworkPolicy is an alias of spec.security.networkPolicy. A field that is
+	// set in both places is taken from spec.security.networkPolicy.
 	// +optional
 	NetworkPolicy NetworkPolicyDefaults `json:"networkPolicy,omitempty"`
 }

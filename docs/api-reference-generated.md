@@ -878,7 +878,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `service` _[ServiceDefaults](#servicedefaults)_ |  |  | Optional: \{\} <br /> |
-| `networkPolicy` _[NetworkPolicyDefaults](#networkpolicydefaults)_ |  |  | Optional: \{\} <br /> |
+| `networkPolicy` _[NetworkPolicyDefaults](#networkpolicydefaults)_ | NetworkPolicy is an alias of spec.security.networkPolicy. A field that is<br />set in both places is taken from spec.security.networkPolicy. |  | Optional: \{\} <br /> |
 
 
 #### NetworkingSpec
