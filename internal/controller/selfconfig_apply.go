@@ -12,12 +12,16 @@ package controller
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 
@@ -153,6 +157,23 @@ func ownsBelow(set *fieldpath.Set, path fieldpath.Path) bool {
 		set = set.WithPrefix(element)
 	}
 	return !set.Empty()
+}
+
+// isTransient reports whether the same request can succeed on a later try: the
+// parent changed since it was read, or the API server or a webhook could not be
+// reached, as happens right after an operator restart. A field-manager conflict,
+// a validation error and a refusal by a webhook are final.
+func isTransient(err error) bool {
+	if apierrors.HasStatusCause(err, metav1.CauseTypeFieldManagerConflict) {
+		return false
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		code := status.Status().Code
+		return code == http.StatusConflict || code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
+	}
+	var network net.Error
+	return errors.As(err, &network)
 }
 
 func formatAppliedFieldEnv(name string) string { return fmt.Sprintf("spec.env[name=%s]", name) }

@@ -116,9 +116,8 @@ func (r *HermesSelfConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	applied, err := r.applyAll(ctx, parent, &sc)
-	if apierrors.IsConflict(err) && !apierrors.HasStatusCause(err, metav1.CauseTypeFieldManagerConflict) {
-		// The parent changed since it was read. Read it again instead of
-		// denying the request.
+	if isTransient(err) {
+		// Denied is final. Leave the request open and try it again.
 		return ctrl.Result{}, err
 	}
 	if err != nil {
