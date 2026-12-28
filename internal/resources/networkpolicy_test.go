@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
@@ -206,8 +207,43 @@ func TestBuildHonchoNetworkPolicy_IngressOnlyFromHermes(t *testing.T) {
 	assert.Equal(t, "hermes-agent", from[0].PodSelector.MatchLabels["app.kubernetes.io/name"])
 	assert.Equal(t, "demo", from[0].PodSelector.MatchLabels["app.kubernetes.io/instance"])
 
-	assert.Empty(t, np.Spec.Egress)
 	assert.Contains(t, np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+}
+
+func TestBuildHonchoNetworkPolicy_Egress(t *testing.T) {
+	t.Parallel()
+	database := networkingv1.NetworkPolicyEgressRule{
+		To: []networkingv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "postgres"}}}},
+		Ports: []networkingv1.NetworkPolicyPort{{
+			Protocol: Ptr(corev1.ProtocolTCP), Port: Ptr(intstr.FromInt(5432)),
+		}},
+	}
+	for name, tc := range map[string]struct {
+		policy hermesv1.NetworkPolicySpec
+		want   []int
+	}{
+		"default":         {hermesv1.NetworkPolicySpec{}, []int{53, 53, 443, 5432}},
+		"allowlist":       {hermesv1.NetworkPolicySpec{EgressPolicy: hermesv1.EgressPolicyAllowlist}, []int{53, 53, 5432}},
+		"without DNS":     {hermesv1.NetworkPolicySpec{AllowDNS: Ptr(false)}, []int{443, 5432}},
+		"rule of the pod": {hermesv1.NetworkPolicySpec{AllowedEgressCIDRs: []string{"10.0.0.0/8"}}, []int{53, 53, 443, 5432}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst := instWithHoncho(hermesv1.HonchoSpec{
+				Enabled:          Ptr(true),
+				AdditionalEgress: []networkingv1.NetworkPolicyEgressRule{database},
+			})
+			inst.Spec.Security.NetworkPolicy = tc.policy
+			var ports []int
+			rules := BuildHonchoNetworkPolicy(inst).Spec.Egress
+			for _, rule := range rules {
+				for _, port := range rule.Ports {
+					ports = append(ports, port.Port.IntValue())
+				}
+			}
+			assert.Equal(t, tc.want, ports)
+			assert.Equal(t, database, rules[len(rules)-1])
+		})
+	}
 }
 
 func TestBuildNetworkPolicy_TailscaleEgress(t *testing.T) {

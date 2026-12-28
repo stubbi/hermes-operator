@@ -171,7 +171,7 @@ fields only: explicit values on the instance always win.
 | **Backup / Restore** | S3-compatible backups | Scheduled, on-delete, pre-update. restic snapshots (deduplicated, compressed, encrypted). |
 | **Backup / Restore** | Declarative one-shot restore | `spec.restoreFrom` is immutable once applied. |
 | **Migration** | One-shot OpenClaw → Hermes migration | From sibling `OpenClawInstance` or S3 backup. Uses hermes-agent's importer. |
-| **Profile store** | Optional Honcho companion | Deployment + Service + PVC + secret, fully managed. |
+| **Profile store** | Optional Honcho companion | API and worker, Service, NetworkPolicy and PVC. You bring a Postgres database with pgvector. |
 | **Gateway auth** | Per-platform `secretRef` for tokens | Rotate independently, audited via webhook warnings. |
 | **Cloud-native** | Helm chart, OLM bundle, plain kustomize manifests | All three are first-class. CRDs templated under the Helm chart. |
 | **Cloud-native** | Multi-arch (`amd64`+`arm64`), Cosign-signed, SBOM-attested | |

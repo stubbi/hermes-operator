@@ -1429,7 +1429,10 @@ type ProfileStoreSpec struct {
 	Honcho HonchoSpec `json:"honcho,omitempty"`
 }
 
-// HonchoSpec controls the Honcho companion Deployment.
+// HonchoSpec controls the Honcho companion Deployment: the API that the agent
+// talks to, and the worker that builds the memory. Honcho keeps its data in a
+// Postgres database with the pgvector extension. The operator does not run that
+// database: set DB_CONNECTION_URI in env or envFrom.
 type HonchoSpec struct {
 	// +kubebuilder:default=false
 	// +optional
@@ -1441,12 +1444,32 @@ type HonchoSpec struct {
 	// +optional
 	Persistence HonchoPersistenceSpec `json:"persistence,omitempty"`
 
+	// Resources apply to each of the Honcho containers: the API, the worker and
+	// the init container that prepares the database.
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 
 	// APIKeySecretRef points at the Secret holding the Honcho API key.
 	// +optional
 	APIKeySecretRef *corev1.SecretKeySelector `json:"apiKeySecretRef,omitempty"`
+
+	// EnvFrom is a list of ConfigMap or Secret references whose entries become
+	// environment variables of the Honcho containers.
+	// +optional
+	EnvFrom []corev1.EnvFromSource `json:"envFrom,omitempty"`
+
+	// Env is a list of environment variables for the Honcho containers, for
+	// example DB_CONNECTION_URI and LLM_OPENAI_API_KEY from a Secret.
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+
+	// AdditionalEgress is a list of egress rules appended verbatim to the
+	// NetworkPolicy of Honcho, for example the one to the database. The policy
+	// allows DNS and, under egressPolicy Open, TCP/443, like the one of the agent.
+	// +optional
+	AdditionalEgress []networkingv1.NetworkPolicyEgressRule `json:"additionalEgress,omitempty"`
 }
 
 // HonchoImageSpec selects the Honcho image.
@@ -1455,7 +1478,7 @@ type HonchoImageSpec struct {
 	// +optional
 	Repository string `json:"repository,omitempty"`
 
-	// +kubebuilder:default="0.1.0"
+	// +kubebuilder:default="v3.9.0"
 	// +optional
 	Tag string `json:"tag,omitempty"`
 

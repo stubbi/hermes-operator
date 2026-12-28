@@ -16,6 +16,20 @@ spec:
       apiKeySecretRef:
         name: api-keys
         key: honcho-api-key
+      env:
+        - name: DB_CONNECTION_URI
+          value: postgresql+psycopg://honcho@postgres:5432/honcho
+      envFrom:
+        - secretRef:
+            name: api-keys
+      additionalEgress:
+        - to:
+            - podSelector:
+                matchLabels:
+                  app: postgres
+          ports:
+            - protocol: TCP
+              port: 5432
       persistence:
         enabled: true
         size: 1Gi

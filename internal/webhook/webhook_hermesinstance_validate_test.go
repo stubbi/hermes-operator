@@ -226,6 +226,38 @@ func TestValidateGateways_TelegramSecretMissingProducesWarning(t *testing.T) {
 	assert.NotEmpty(t, warnings)
 }
 
+func TestValidateHoncho_WarnsWithoutDatabase(t *testing.T) {
+	t.Parallel()
+	secret := corev1.LocalObjectReference{Name: "honcho"}
+	v := newValidatorWithObjs(t, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secret.Name, Namespace: "agents"},
+		Data:       map[string][]byte{"api-key": []byte("k")},
+	})
+	for _, tc := range []struct {
+		name   string
+		honcho hermesv1.HonchoSpec
+		warns  bool
+	}{
+		{"nothing", hermesv1.HonchoSpec{}, true},
+		{"other variables only", hermesv1.HonchoSpec{Env: []corev1.EnvVar{{Name: "LOG_LEVEL", Value: "INFO"}}}, true},
+		{"env", hermesv1.HonchoSpec{Env: []corev1.EnvVar{{Name: "DB_CONNECTION_URI", Value: "x"}}}, false},
+		{"envFrom", hermesv1.HonchoSpec{EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: secret}}}}, false},
+	} {
+		tc.honcho.Enabled = Ptr(true)
+		tc.honcho.APIKeySecretRef = &corev1.SecretKeySelector{LocalObjectReference: secret, Key: "api-key"}
+		warnings, err := v.ValidateCreate(context.Background(), &hermesv1.HermesInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"},
+			Spec: hermesv1.HermesInstanceSpec{
+				Image:        hermesv1.ImageSpec{Repository: "x", Tag: "v1"},
+				Storage:      hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "1Gi"}},
+				ProfileStore: hermesv1.ProfileStoreSpec{Honcho: tc.honcho},
+			},
+		})
+		assert.NoError(t, err, tc.name)
+		assert.Equal(t, tc.warns, strings.Contains(strings.Join(warnings, " "), "DB_CONNECTION_URI"), "%s: %v", tc.name, warnings)
+	}
+}
+
 func TestValidateGateways_TelegramEnabledWithoutSecretRefDenied(t *testing.T) {
 	t.Parallel()
 	v := newValidatorWithObjs(t)

@@ -13,7 +13,7 @@ adjust as needed.
 | [`minimal/`](minimal/) | Smallest possible `HermesInstance`: image + PVC, no gateways. |
 | [`full-featured/`](full-featured/) | Every sub-spec exercised at least once: gateways, Honcho, auto-update, backup, observability, scheduling. |
 | [`multi-platform/`](multi-platform/) | Telegram + Discord + Slack + WhatsApp + Signal all enabled. |
-| [`honcho/`](honcho/) | Honcho profile store enabled with persistence. |
+| [`honcho/`](honcho/) | Honcho profile store with a Postgres database. |
 | [`auto-update/`](auto-update/) | OCI-registry-driven auto-update with rollback. |
 | [`backup-s3/`](backup-s3/) | S3 backups against a kind-local S3-compatible server. |
 | [`migration-from-openclaw/`](migration-from-openclaw/) | One-shot OpenClaw → Hermes migration, both source modes. |

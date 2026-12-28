@@ -1,9 +1,11 @@
 package resources
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,47 +50,79 @@ func TestBuildHonchoService(t *testing.T) {
 }
 
 func TestBuildHonchoDeployment(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "DB_CONNECTION_URI", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "honcho-db"}, Key: "uri",
+	}}}}
+	envFrom := []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "honcho-model"},
+	}}}
 	inst := instWithHoncho(hermesv1.HonchoSpec{
 		Enabled: Ptr(true),
-		Image:   hermesv1.HonchoImageSpec{Repository: "ghcr.io/plastic-labs/honcho", Tag: "0.2.0"},
-		APIKeySecretRef: &corev1.SecretKeySelector{
-			LocalObjectReference: corev1.LocalObjectReference{Name: "honcho-secret"},
-			Key:                  "api-key",
-		},
-		Persistence: hermesv1.HonchoPersistenceSpec{Enabled: Ptr(true)},
+		Image:   hermesv1.HonchoImageSpec{Repository: "ghcr.io/plastic-labs/honcho", Tag: "v3.8.0"},
+		Env:     env,
+		EnvFrom: envFrom,
 	})
 	dep := BuildHonchoDeployment(inst)
 	assert.Equal(t, "demo-honcho", dep.Name)
-	cs := dep.Spec.Template.Spec.Containers
-	assert.Len(t, cs, 1)
-	assert.Equal(t, "ghcr.io/plastic-labs/honcho:0.2.0", cs[0].Image)
-
-	assert.Equal(t, corev1.RestartPolicyAlways, dep.Spec.Template.Spec.RestartPolicy)
-	assert.Equal(t, corev1.DNSClusterFirst, dep.Spec.Template.Spec.DNSPolicy)
-	assert.NotNil(t, dep.Spec.RevisionHistoryLimit)
+	pod := dep.Spec.Template.Spec
+	assert.Equal(t, corev1.RestartPolicyAlways, pod.RestartPolicy)
+	assert.Equal(t, corev1.DNSClusterFirst, pod.DNSPolicy)
 	assert.Equal(t, int32(10), *dep.Spec.RevisionHistoryLimit)
 	assert.NotNil(t, dep.Spec.ProgressDeadlineSeconds)
 
-	var apiKeyEnv *corev1.EnvVar
-	for i, e := range cs[0].Env {
-		if e.Name == "HONCHO_API_KEY" {
-			apiKeyEnv = &cs[0].Env[i]
-		}
+	require.Len(t, pod.InitContainers, 1)
+	require.Len(t, pod.Containers, 2)
+	migrate, api, worker := pod.InitContainers[0], pod.Containers[0], pod.Containers[1]
+	assert.Equal(t, []string{"python", "scripts/provision_db.py"}, migrate.Command)
+	assert.Equal(t, "honcho", api.Name)
+	assert.Empty(t, api.Command, "the image starts the API")
+	assert.Equal(t, "/health", api.ReadinessProbe.HTTPGet.Path)
+	assert.Equal(t, []string{"python", "-m", "src.deriver"}, worker.Command)
+	for _, c := range []corev1.Container{migrate, api, worker} {
+		assert.Equal(t, "ghcr.io/plastic-labs/honcho:v3.8.0", c.Image, c.Name)
+		assert.Equal(t, env, c.Env, c.Name)
+		assert.Equal(t, envFrom, c.EnvFrom, c.Name)
+		assert.True(t, *c.SecurityContext.ReadOnlyRootFilesystem, c.Name)
 	}
-	if assert.NotNil(t, apiKeyEnv) {
-		assert.Equal(t, "honcho-secret", apiKeyEnv.ValueFrom.SecretKeyRef.Name)
-		assert.Equal(t, "api-key", apiKeyEnv.ValueFrom.SecretKeyRef.Key)
-	}
+}
 
-	var dataMount *corev1.VolumeMount
-	for i, m := range cs[0].VolumeMounts {
-		if m.Name == "honcho-data" {
-			dataMount = &cs[0].VolumeMounts[i]
-		}
+// Without persistence there is no claim, and a pod that mounts it stays Pending.
+func TestBuildHonchoDeployment_MountsTheClaimOnlyWithPersistence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled *bool
+		want    bool
+	}{{"unset", nil, true}, {"on", Ptr(true), true}, {"off", Ptr(false), false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := BuildHonchoDeployment(instWithHoncho(hermesv1.HonchoSpec{
+				Enabled:     Ptr(true),
+				Persistence: hermesv1.HonchoPersistenceSpec{Enabled: tc.enabled},
+			})).Spec.Template.Spec
+			mounted := slices.ContainsFunc(pod.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool {
+				return m.Name == "honcho-data" && m.MountPath == "/data"
+			})
+			claimed := slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool {
+				return v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == "demo-honcho-data"
+			})
+			assert.Equal(t, tc.want, mounted, "mount")
+			assert.Equal(t, tc.want, claimed, "claim")
+		})
 	}
-	if assert.NotNil(t, dataMount) {
-		assert.Equal(t, "/data", dataMount.MountPath)
-		assert.Equal(t, "", dataMount.SubPath)
+}
+
+func TestHonchoImageRef(t *testing.T) {
+	const published = "ghcr.io/plastic-labs/honcho"
+	for _, tc := range []struct {
+		name  string
+		image hermesv1.HonchoImageSpec
+		want  string
+	}{
+		{"unset", hermesv1.HonchoImageSpec{}, published + ":v3.9.0"},
+		{"old default, stored before the upgrade", hermesv1.HonchoImageSpec{Repository: published, Tag: "0.1.0"}, published + ":v3.9.0"},
+		{"own tag", hermesv1.HonchoImageSpec{Repository: published, Tag: "v3.8.0"}, published + ":v3.8.0"},
+		{"own repository", hermesv1.HonchoImageSpec{Repository: "registry.example.com/honcho", Tag: "0.1.0"}, "registry.example.com/honcho:0.1.0"},
+	} {
+		assert.Equal(t, tc.want, honchoImageRef(hermesv1.HonchoSpec{Image: tc.image}), tc.name)
 	}
 }
 

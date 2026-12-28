@@ -1,0 +1,55 @@
+# A small Postgres with pgvector to try the example. It has one replica and no
+# backup: use your own database for anything you want to keep.
+apiVersion: v1
+kind: Service
+metadata:
+  name: honcho-postgres
+spec:
+  selector:
+    app: honcho-postgres
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: honcho-postgres
+spec:
+  serviceName: honcho-postgres
+  selector:
+    matchLabels:
+      app: honcho-postgres
+  template:
+    metadata:
+      labels:
+        app: honcho-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/pgvector/pgvector:pg17
+          env:
+            - name: POSTGRES_USER
+              value: honcho
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-honcho
+                  key: postgresPassword
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "honcho", "-h", "127.0.0.1"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

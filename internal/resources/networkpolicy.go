@@ -99,6 +99,25 @@ func buildIngressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPoli
 }
 
 func buildEgressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPolicyEgressRule {
+	rules := baselineEgressRules(inst)
+
+	for _, cidr := range inst.Spec.Security.NetworkPolicy.AllowedEgressCIDRs {
+		rules = append(rules, networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: cidr}}},
+		})
+	}
+
+	rules = append(rules, inst.Spec.Security.NetworkPolicy.AdditionalEgress...)
+
+	rules = append(rules, ExtraEgressRules(inst)...)
+
+	rules = append(rules, buildTailscaleEgressRules(inst)...)
+	return rules
+}
+
+// baselineEgressRules returns the egress that the agent and Honcho both need:
+// DNS, and TCP/443 for the model API unless egressPolicy is Allowlist.
+func baselineEgressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPolicyEgressRule {
 	rules := []networkingv1.NetworkPolicyEgressRule{}
 
 	allowDNS := BoolValueOrDefault(inst.Spec.Security.NetworkPolicy.AllowDNS, true)
@@ -121,17 +140,6 @@ func buildEgressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPolic
 		})
 	}
 
-	for _, cidr := range inst.Spec.Security.NetworkPolicy.AllowedEgressCIDRs {
-		rules = append(rules, networkingv1.NetworkPolicyEgressRule{
-			To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: cidr}}},
-		})
-	}
-
-	rules = append(rules, inst.Spec.Security.NetworkPolicy.AdditionalEgress...)
-
-	rules = append(rules, ExtraEgressRules(inst)...)
-
-	rules = append(rules, buildTailscaleEgressRules(inst)...)
 	return rules
 }
 
@@ -199,7 +207,8 @@ func ExtraEgressRules(inst *hermesv1.HermesInstance) []networkingv1.NetworkPolic
 }
 
 // BuildHonchoNetworkPolicy returns the NetworkPolicy that scopes the Honcho
-// companion: ingress only from the parent hermes pod, egress denied entirely.
+// companion: ingress only from the parent hermes pod, egress to DNS, to TCP/443
+// under egressPolicy Open, and to what additionalEgress of Honcho lists.
 // Returns nil when honcho is not enabled.
 func BuildHonchoNetworkPolicy(inst *hermesv1.HermesInstance) *networkingv1.NetworkPolicy {
 	if !honchoEnabled(inst) {
@@ -231,6 +240,7 @@ func BuildHonchoNetworkPolicy(inst *hermesv1.HermesInstance) *networkingv1.Netwo
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port8000}},
 			}},
+			Egress: append(baselineEgressRules(inst), inst.Spec.ProfileStore.Honcho.AdditionalEgress...),
 		},
 	}
 }

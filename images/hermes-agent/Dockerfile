@@ -31,6 +31,11 @@ FROM nousresearch/hermes-agent@sha256:be6912a818cb4a479fa384024a599fee6796d56d1e
 
 ARG HERMES_VERSION
 
+# The client for spec.profileStore.honcho. Upstream leaves it to an install on
+# first use, which this image refuses (HERMES_DISABLE_LAZY_INSTALLS=1, read-only
+# venv). Version and hash come from the agent's own uv.lock.
+RUN cd /opt/hermes && uv sync --frozen --inexact --no-cache --no-dev --no-install-project --extra honcho
+
 # Operator metadata. hermes.agent/version is what the autoupdate controller
 # (Plan 5) compares against the registry tag. The image's upstream ENTRYPOINT
 # (/init → main-wrapper) and env (HERMES_HOME=/opt/data, ...) are inherited.

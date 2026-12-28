@@ -25,9 +25,12 @@ kubectl create secret generic hermes-s3-creds \
   --from-literal=S3_SECRET_ACCESS_KEY=REPLACE \
   --from-literal=RESTIC_PASSWORD=REPLACE
 
-# Honcho secret.
+# Honcho secrets.
 kubectl create secret generic hermes-honcho \
   -n agents --from-literal=apiKey=REPLACE
+kubectl create secret generic hermes-honcho-env -n agents \
+  --from-literal=DB_CONNECTION_URI=postgresql+psycopg://USER:PASSWORD@honcho-postgres:5432/DATABASE \
+  --from-literal=LLM_OPENAI_API_KEY=REPLACE
 
 # Tailscale auth key (must be REUSABLE + EPHEMERAL; see the main README).
 kubectl create secret generic hermes-tailscale \
@@ -60,7 +63,7 @@ kubectl apply -n agents -f hermesinstance.yaml
 | `probes` | Custom liveness/readiness. |
 | `backup` | Scheduled + on-delete + pre-update, with history limit. |
 | `gateways` | Telegram + Discord. |
-| `profileStore` | Honcho with persistence. |
+| `profileStore` | Honcho with persistence and an external Postgres. |
 | `tailscale` | Serve mode: gateway exposed on the tailnet with a Tailscale TLS cert. |
 | `autoUpdate` | Channel-pinned with rollback. |
 | `selfConfigure` | Enabled with a strict `protectedKeys`. |

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -173,9 +174,20 @@ func (v *HermesInstanceValidator) validateGateways(ctx context.Context, inst *he
 		if err := check("spec.profileStore.honcho.apiKeySecretRef", inst.Spec.ProfileStore.Honcho.Enabled, inst.Spec.ProfileStore.Honcho.APIKeySecretRef, true); err != nil {
 			return warnings, err
 		}
+		if !honchoDatabaseSet(inst.Spec.ProfileStore.Honcho) {
+			warnings = append(warnings, "spec.profileStore.honcho has no DB_CONNECTION_URI in env and no envFrom: Honcho does not start without a Postgres database")
+		}
 	}
 
 	return warnings, nil
+}
+
+// honchoDatabaseSet reports whether Honcho can have a database. What envFrom
+// brings is not known here.
+func honchoDatabaseSet(h hermesv1.HonchoSpec) bool {
+	return len(h.EnvFrom) > 0 || slices.ContainsFunc(h.Env, func(e corev1.EnvVar) bool {
+		return e.Name == "DB_CONNECTION_URI"
+	})
 }
 
 // Pod-level names the operator injects when spec.tailscale.enabled is true.
