@@ -9,6 +9,12 @@ logLevel: info
 createRBAC: true
 watchNamespaces: []
 metrics:
+  # Serve the operator's own metrics and create a Service for them.
+  enabled: false
+  port: 8443
+  # HTTPS, and only for clients that present a token allowed to "get /metrics".
+  # Bind the ServiceAccount of your scraper to the ClusterRole
+  # "<fullname>-metrics-reader". With false, plain HTTP without authentication.
   secure: true
 resources:
   requests:
