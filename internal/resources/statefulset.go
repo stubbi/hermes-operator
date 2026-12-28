@@ -321,12 +321,15 @@ func BuildStatefulSet(inst *hermesv1.HermesInstance, extraInits []corev1.Contain
 		},
 	}
 
-	// Assemble init containers: extraInits (restore/migration) → user-supplied.
+	// Assemble init containers: extraInits (restore/migration) → workspace seed → user-supplied.
 	// The upstream s6 image is self-contained (its own Python env, browser, node,
 	// deps), so the old runtime-init chain (init-apt/init-uv/init-pip that uv-sync'd
 	// the env onto the PVC) is gone — the agent's runtime lives in the image, only
 	// mutable state lives on /opt/data.
 	inits := append([]corev1.Container{}, extraInits...)
+	if seed := buildWorkspaceSeedContainer(inst, &c); seed != nil {
+		inits = append(inits, *seed)
+	}
 	inits = append(inits, inst.Spec.InitContainers...)
 	sts.Spec.Template.Spec.InitContainers = inits
 

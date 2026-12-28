@@ -64,7 +64,9 @@ they do not run s6:
   `allowPrivilegeEscalation: false` and `drop: [ALL]`;
 - the **restore** and **migration** init containers and the **backup**,
   **snapshot** and **Honcho** workloads use `readOnlyRootFilesystem: true`,
-  `allowPrivilegeEscalation: false` and `drop: [ALL]`.
+  `allowPrivilegeEscalation: false` and `drop: [ALL]`;
+- the **workspace** init container uses the same settings and runs as uid 1000,
+  or as the `runAsUser` you set in one of the two security contexts below.
 
 ## Pod Security Standards
 
@@ -174,7 +176,7 @@ Things to check before you do this:
   (the PVC) and `/tmp` (an `emptyDir`). Any other writable path the image
   needs must be added through `spec.extraVolumes` and `spec.extraVolumeMounts`.
 - The pod level `runAsNonRoot: true` also applies to the operator's init
-  containers (restore, migration), which then run as uid 1000. They already
+  containers (restore, migration, workspace), which then run as uid 1000. They already
   drop all capabilities and use a read-only root filesystem.
 - Sidecars and init containers you add through `spec.sidecars` and
   `spec.initContainers` need their own compliant security contexts for the

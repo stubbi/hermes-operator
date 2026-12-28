@@ -66,13 +66,22 @@ Supplies the body of `~/.hermes/config.yaml`. Exactly one of `raw` or `configMap
 
 ### spec.workspace
 
-Seeds initial files and directories into `~/.hermes` on first start. Nested paths are supported (e.g. `notes/finance/2026.md`); the workspace ConfigMap encodes nested paths using `__` as separator, which the runtime-init container (Plan 3) decodes back to filesystem paths.
+Seeds files and directories into `~/.hermes` (`/opt/data`, the data volume). The operator writes them into the `<instance>-workspace` ConfigMap, and the `init-workspace` init container adds what is missing each time the pod starts:
+
+- **It never changes what exists.** A file that is already on the volume stays as it is, also when its content differs. This includes what the agent has edited and the default `SOUL.md`, which the agent image writes at its first start. A seeded `SOUL.md` therefore only wins on a new volume. To get the seeded version of a file, delete the file and restart the pod.
+- **A path added later arrives at the next start.** A change of the ConfigMap alone does not restart the pod.
+- **A seeded file that the agent deletes comes back** at the next start, as long as it is listed.
+- **It stays inside the data volume.** It refuses a path with an empty, `.` or `..` segment, and does not write through a symbolic link. A path that cannot be seeded does not stop the agent from starting; see `kubectl logs <pod> -c init-workspace`.
+
+Nested paths are supported (e.g. `notes/finance/2026.md`). A ConfigMap key cannot contain `/`, so `__` stands for it, and a path that contains `__` itself (e.g. `pkg/__init__.py`) cannot be seeded. `config.yaml` and `selfconfig.yaml` are reserved. The webhook warns about paths in `initialFiles` and `initialDirs` that will not be seeded.
+
+The init container is only added when one of the fields below is set, or when `spec.selfConfigure` allows `workspaceFiles`. Files from `addWorkspaceFiles` of a [HermesSelfConfig](selfconfig.md) are seeded the same way.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `spec.workspace.initialFiles` | `[]WorkspaceFile` (listType=map, listMapKey=path) | `[]` | Files to seed. Each entry has a `path` (relative to `~/.hermes`, 1-4096 chars, no leading/trailing slash) and a `content` (UTF-8 body, max 1 MiB). |
-| `spec.workspace.initialDirs` | `[]string` (listType=set) | `[]` | Directories to `mkdir -p` on first start. |
-| `spec.workspace.configMapRef` | `LocalObjectReference` | `nil` | User-owned ConfigMap whose entries are merged onto `initialFiles`. Operator-managed entries win on key conflicts. |
+| `spec.workspace.initialDirs` | `[]string` (listType=set) | `[]` | Directories to create when they are missing. |
+| `spec.workspace.configMapRef` | `LocalObjectReference` | `nil` | ConfigMap of yours in the same namespace whose `data` is seeded too, with `__` for `/` in its keys (`notes__a.md` becomes `notes/a.md`). On conflict `initialFiles` wins, then this ConfigMap, then a HermesSelfConfig. While the ConfigMap is missing, `ConfigReady` is `False` and the operator does not create or change the StatefulSet. |
 | `spec.workspace.bootstrap.enabled` | `*bool` | `false` | When true, hermes-agent runs a one-shot bootstrap script (`hermes onboard`) on first start. Plan 3 wires the actual init-container. |
 
 **WorkspaceFile fields:**
@@ -629,7 +638,7 @@ with field manager `hermes.agent/selfconfig`.
 | `addEnvVars[].value` | string | no | Literal value. Mutually exclusive with `valueFrom`. |
 | `addEnvVars[].valueFrom.secretKeyRef` | object | no | Resolve from `Secret` key. |
 | `addEnvVars[].valueFrom.configMapKeyRef` | object | no | Resolve from `ConfigMap` key. |
-| `addWorkspaceFiles[]` | list | no | Files materialised under `~/.hermes/workspace/`. Nested paths supported via `/` → `__` ConfigMap-key encoding. |
+| `addWorkspaceFiles[]` | list | no | Files added under `~/.hermes` at the next start of the agent when they are missing there, see [spec.workspace](#specworkspace). A path outside `~/.hermes`, or one that contains `__`, is `Denied`. |
 | `addWorkspaceFiles[].path` | string | yes | Relative path. |
 | `addWorkspaceFiles[].content` | string | no | Literal file body. |
 | `addProfileSnapshot` | object | no | Write a Honcho profile snapshot. Requires `HermesInstance.spec.profileStore.honcho.enabled=true`. |

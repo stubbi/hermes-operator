@@ -39,7 +39,7 @@ func TestBuildWorkspaceConfigMap_Encoded(t *testing.T) {
 			},
 		},
 	}
-	cm := BuildWorkspaceConfigMap(inst)
+	cm := BuildWorkspaceConfigMap(inst, nil)
 	assert.Equal(t, "demo-workspace", cm.Name)
 	assert.Equal(t, "Q1", cm.Data["notes__finance.md"])
 	assert.Equal(t, "ok", cm.Data["shallow.txt"])
@@ -51,7 +51,44 @@ func TestBuildWorkspaceConfigMap_Encoded(t *testing.T) {
 func TestBuildWorkspaceConfigMap_EmptyIsStillEmitted(t *testing.T) {
 	t.Parallel()
 	inst := &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: "demo"}}
-	cm := BuildWorkspaceConfigMap(inst)
+	cm := BuildWorkspaceConfigMap(inst, nil)
 	assert.Equal(t, "demo-workspace", cm.Name)
 	assert.NotNil(t, cm.Data)
+}
+
+func TestBuildWorkspaceConfigMap_ReferencedConfigMap(t *testing.T) {
+	t.Parallel()
+	inst := &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: "demo"}}
+	inst.Spec.Workspace.InitialFiles = []hermesv1.WorkspaceFile{{Path: "notes/both.md", Content: "from the spec"}}
+	referenced := map[string]string{
+		"notes__both.md":  "from the ConfigMap",
+		"notes__ref.md":   "from the ConfigMap",
+		InitialDirsKey:    "reserved",
+		"config.yaml":     "reserved",
+		"selfconfig.yaml": "reserved",
+	}
+	assert.Equal(t, map[string]string{
+		"notes__both.md": "from the spec",
+		"notes__ref.md":  "from the ConfigMap",
+	}, BuildWorkspaceConfigMap(inst, referenced).Data)
+	assert.Len(t, referenced, 5, "the cached ConfigMap must not be changed")
+}
+
+func TestCheckWorkspacePath(t *testing.T) {
+	t.Parallel()
+	for path, seeded := range map[string]bool{
+		"SOUL.md": true, "notes/finance/2026.md": true, ".env": true, "a..b/c": true, "snake_case.py": true, "notes/config.yaml": true,
+		"../x": false, "a/../../x": false, "..": false, "a/./b": false, "a//b": false, "/etc/passwd": false, "a/": false, "": false,
+		"pkg/__init__.py": false, "a_/b": false, InitialDirsKey: false, "config.yaml": false, "selfconfig.yaml": false,
+	} {
+		inst := &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: "demo"}}
+		inst.Spec.Workspace.InitialFiles = []hermesv1.WorkspaceFile{{Path: path, Content: "x"}}
+		if seeded {
+			assert.NoError(t, CheckWorkspacePath(path), path)
+			assert.Len(t, BuildWorkspaceConfigMap(inst, nil).Data, 1, path)
+		} else {
+			assert.Error(t, CheckWorkspacePath(path), path)
+			assert.Empty(t, BuildWorkspaceConfigMap(inst, nil).Data, path)
+		}
+	}
 }

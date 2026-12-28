@@ -65,7 +65,8 @@ type HermesSelfConfigSpec struct {
 	// +optional
 	AddEnvVars []SelfConfigEnvVar `json:"addEnvVars,omitempty"`
 
-	// AddWorkspaceFiles writes files into the workspace ConfigMap.
+	// AddWorkspaceFiles writes files into the workspace ConfigMap. A file that is
+	// missing in ~/.hermes is added there at the next start of the agent.
 	// +listType=map
 	// +listMapKey=path
 	// +kubebuilder:validation:MaxItems=50
@@ -123,7 +124,8 @@ type SelfConfigKeySelector struct {
 
 // SelfConfigWorkspaceFile is a single file to materialise into the workspace.
 type SelfConfigWorkspaceFile struct {
-	// Path is the relative path under ~/.hermes/workspace/.
+	// Path is the relative path under ~/.hermes. It must not contain "..", and
+	// not "__" either, which stands for "/".
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._/-]+$`

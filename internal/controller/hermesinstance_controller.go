@@ -265,11 +265,20 @@ func (r *HermesInstanceReconciler) resolveConfigBody(ctx context.Context, inst *
 }
 
 func (r *HermesInstanceReconciler) reconcileWorkspaceConfigMap(ctx context.Context, inst *hermesv1.HermesInstance) error {
+	referenced := &corev1.ConfigMap{}
+	if ref := inst.Spec.Workspace.ConfigMapRef; ref != nil {
+		if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: inst.Namespace}, referenced); err != nil {
+			return fmt.Errorf("resolve workspace configMapRef %q: %w", ref.Name, err)
+		}
+	}
 	obj := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Name: resources.WorkspaceConfigMapName(inst), Namespace: inst.Namespace,
 	}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, obj, func() error {
-		desired := resources.BuildWorkspaceConfigMap(inst)
+		desired := resources.BuildWorkspaceConfigMap(inst, referenced.Data)
+		if err := keepSelfConfigKeys(desired, obj); err != nil {
+			return err
+		}
 		obj.Labels = resources.MergePreservingForeign(obj.Labels, desired.Labels, operatorLabelPrefix)
 		obj.Data = desired.Data
 		return controllerutil.SetControllerReference(inst, obj, r.Scheme)

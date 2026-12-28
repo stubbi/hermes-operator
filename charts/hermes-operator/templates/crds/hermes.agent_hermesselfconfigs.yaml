@@ -152,7 +152,9 @@ spec:
                 - source
                 x-kubernetes-list-type: map
               addWorkspaceFiles:
-                description: AddWorkspaceFiles writes files into the workspace ConfigMap.
+                description: |-
+                  AddWorkspaceFiles writes files into the workspace ConfigMap. A file that is
+                  missing in ~/.hermes is added there at the next start of the agent.
                 items:
                   description: SelfConfigWorkspaceFile is a single file to materialise
                     into the workspace.
@@ -174,7 +176,9 @@ spec:
                       - name
                       type: object
                     path:
-                      description: Path is the relative path under ~/.hermes/workspace/.
+                      description: |-
+                        Path is the relative path under ~/.hermes. It must not contain "..", and
+                        not "__" either, which stands for "/".
                       maxLength: 512
                       minLength: 1
                       pattern: ^[A-Za-z0-9._/-]+$

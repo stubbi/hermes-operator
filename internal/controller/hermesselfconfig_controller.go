@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
+	"github.com/paperclipinc/hermes-operator/internal/resources"
 )
 
 // HermesSelfConfigReconciler reconciles HermesSelfConfig resources by
@@ -115,6 +116,13 @@ func (r *HermesSelfConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	}
 
+	// Gate 4: every file needs a path that can be seeded.
+	for _, f := range sc.Spec.AddWorkspaceFiles {
+		if err := resources.CheckWorkspacePath(f.Path); err != nil {
+			return r.deny(ctx, &sc, parent, fmt.Sprintf("invalid addWorkspaceFiles: %v", err))
+		}
+	}
+
 	applied, err := r.applyAll(ctx, parent, &sc)
 	if isTransient(err) {
 		// Denied is final. Leave the request open and try it again.
@@ -157,6 +165,16 @@ func (r *HermesSelfConfigReconciler) applyAll(ctx context.Context, parent *herme
 		cmPatch = mergeConfigMapPatches(cmPatch, buildWorkspaceFilesPatch(parent, sc))
 	}
 	if cmPatch != nil {
+		// Like buildParentPatch: send the keys of earlier requests again, or SSA
+		// removes them. The resourceVersion guards what was read here.
+		current := &corev1.ConfigMap{}
+		if err := r.Get(ctx, client.ObjectKeyFromObject(cmPatch), current); client.IgnoreNotFound(err) != nil {
+			return applied, err
+		}
+		if err := keepSelfConfigKeys(cmPatch, current); err != nil {
+			return applied, err
+		}
+		cmPatch.ResourceVersion = current.ResourceVersion
 		if err := r.applySSA(ctx, cmPatch, sc); err != nil {
 			return applied, fmt.Errorf("workspace CM SSA: %w", err)
 		}

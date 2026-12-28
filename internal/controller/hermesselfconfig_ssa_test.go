@@ -7,7 +7,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -199,5 +202,83 @@ var _ = Describe("HermesSelfConfig: GitOps coexistence (SSA)", func() {
 				Expect(e.ValueFrom.SecretKeyRef.Name).To(Equal("keys"))
 			}
 		}
+	})
+
+	It("keeps the workspace files of earlier requests, and lets the spec win over them", func() {
+		ctx := context.Background()
+		const name = "ssa-files" // envtest has no garbage collector: use a name without leftovers
+		key := types.NamespacedName{Name: name, Namespace: ssaNS}
+		referenced := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "ssa-seed", Namespace: ssaNS},
+			Data:       map[string]string{"notes__ref.md": "referenced", "notes__spec.md": "referenced"},
+		}
+		inst := &hermesv1.HermesInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ssaNS},
+			Spec: hermesv1.HermesInstanceSpec{
+				Image: hermesv1.ImageSpec{Repository: "ghcr.io/stubbi/hermes-agent", Tag: "v1.0.0"},
+				Workspace: hermesv1.WorkspaceSpec{
+					InitialFiles: []hermesv1.WorkspaceFile{{Path: "notes/spec.md", Content: "spec"}, {Path: "removed.md", Content: "spec"}},
+					ConfigMapRef: &corev1.LocalObjectReference{Name: referenced.Name},
+				},
+				SelfConfigure: hermesv1.SelfConfigureSpec{
+					Enabled:        Ptr(true),
+					AllowedActions: []hermesv1.SelfConfigAction{hermesv1.ActionWorkspaceFiles},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+		DeferCleanup(func() {
+			_ = k8sClient.Delete(context.Background(), inst)
+			_ = k8sClient.Delete(context.Background(), referenced)
+		})
+
+		seeds := func(g Gomega) map[string]string {
+			cm := &corev1.ConfigMap{}
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name + "-workspace", Namespace: ssaNS}, cm)).To(Succeed())
+			return cm.Data
+		}
+		request := func(scName string, files ...hermesv1.SelfConfigWorkspaceFile) *hermesv1.HermesSelfConfig {
+			GinkgoHelper()
+			sc := &hermesv1.HermesSelfConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: scName, Namespace: ssaNS},
+				Spec:       hermesv1.HermesSelfConfigSpec{InstanceRef: name, AddWorkspaceFiles: files},
+			}
+			Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sc), sc)).To(Succeed())
+				g.Expect(sc.Status.Phase).To(BeElementOf(hermesv1.SelfConfigPhaseApplied, hermesv1.SelfConfigPhaseDenied))
+			}).Within(ssaTimeout).WithPolling(ssaPoll).Should(Succeed())
+			return sc
+		}
+
+		By("waiting for a referenced ConfigMap that is missing: the agent must not start without its files")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+			ready := meta.FindStatusCondition(inst.Status.Conditions, hermesv1.ConditionTypeConfigReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Message).To(ContainSubstring("ssa-seed"))
+		}).Within(ssaTimeout).WithPolling(ssaPoll).Should(Succeed())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.StatefulSet{}))).To(BeTrue())
+		Expect(k8sClient.Create(ctx, referenced)).To(Succeed())
+		Eventually(seeds).Within(ssaTimeout).WithPolling(ssaPoll).Should(Equal(map[string]string{
+			"notes__spec.md": "spec", "removed.md": "spec", "notes__ref.md": "referenced",
+		}))
+
+		By("two requests, and a change of the instance after them")
+		Expect(request("ssa-files-1", hermesv1.SelfConfigWorkspaceFile{Path: "learned/one.md", Content: "one"}).Status.DenyReason).To(BeEmpty())
+		Expect(request("ssa-files-2", hermesv1.SelfConfigWorkspaceFile{Path: "learned/two.md", Content: "two"},
+			hermesv1.SelfConfigWorkspaceFile{Path: "learned/empty"}).Status.DenyReason).To(BeEmpty())
+		Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+		patch := client.MergeFrom(inst.DeepCopy())
+		inst.Spec.Workspace.InitialFiles = []hermesv1.WorkspaceFile{{Path: "notes/spec.md", Content: "spec"}, {Path: "learned/one.md", Content: "spec"}}
+		Expect(k8sClient.Patch(ctx, inst, patch)).To(Succeed())
+		Eventually(seeds).Within(ssaTimeout).WithPolling(ssaPoll).Should(Equal(map[string]string{
+			"notes__spec.md": "spec", "notes__ref.md": "referenced", "learned__one.md": "spec", "learned__two.md": "two", "learned__empty": "",
+		}))
+
+		By("a path outside the agent home")
+		sc := request("ssa-files-3", hermesv1.SelfConfigWorkspaceFile{Path: "../../etc/passwd", Content: "x"})
+		Expect(sc.Status.Phase).To(Equal(hermesv1.SelfConfigPhaseDenied))
+		Expect(sc.Status.DenyReason).To(ContainSubstring("not a relative path"))
 	})
 })

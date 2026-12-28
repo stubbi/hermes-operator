@@ -107,16 +107,9 @@ func buildParentPatch(parent *hermesv1.HermesInstance, sc *hermesv1.HermesSelfCo
 	p.Spec.Env = buildEnvVarsPatch(parent, sc).Spec.Env
 	p.ResourceVersion = parent.ResourceVersion
 
-	owned := &fieldpath.Set{}
-	for _, mf := range parent.ManagedFields {
-		if mf.Manager != SelfConfigFieldManager || mf.Operation != metav1.ManagedFieldsOperationApply || mf.FieldsV1 == nil {
-			continue
-		}
-		set := &fieldpath.Set{}
-		if err := set.FromJSON(bytes.NewReader(mf.FieldsV1.Raw)); err != nil {
-			return nil, fmt.Errorf("read managed fields of %s: %w", mf.Manager, err)
-		}
-		owned = owned.Union(set)
+	owned, err := selfConfigFields(parent)
+	if err != nil {
+		return nil, err
 	}
 
 	for _, s := range parent.Spec.Skills {
@@ -146,6 +139,38 @@ func buildParentPatch(parent *hermesv1.HermesInstance, sc *hermesv1.HermesSelfCo
 		p.Spec.Env = append(p.Spec.Env, ev)
 	}
 	return p, nil
+}
+
+// selfConfigFields returns the fields of obj that earlier HermesSelfConfig
+// requests have applied.
+func selfConfigFields(obj metav1.Object) (*fieldpath.Set, error) {
+	owned := &fieldpath.Set{}
+	for _, mf := range obj.GetManagedFields() {
+		if mf.Manager != SelfConfigFieldManager || mf.Operation != metav1.ManagedFieldsOperationApply || mf.FieldsV1 == nil {
+			continue
+		}
+		set := &fieldpath.Set{}
+		if err := set.FromJSON(bytes.NewReader(mf.FieldsV1.Raw)); err != nil {
+			return nil, fmt.Errorf("read managed fields of %s: %w", mf.Manager, err)
+		}
+		owned = owned.Union(set)
+	}
+	return owned, nil
+}
+
+// keepSelfConfigKeys adds to desired what earlier HermesSelfConfig requests have
+// written into the current ConfigMap. Keys that desired already has win.
+func keepSelfConfigKeys(desired, current *corev1.ConfigMap) error {
+	owned, err := selfConfigFields(current)
+	if err != nil {
+		return err
+	}
+	for key, value := range current.Data {
+		if _, set := desired.Data[key]; !set && owned.Has(fieldpath.MakePathOrDie("data", key)) {
+			desired.Data[key] = value
+		}
+	}
+	return nil
 }
 
 // ownsBelow reports whether the set has the path or anything under it.
@@ -200,9 +225,7 @@ func buildWorkspaceFilesPatch(parent *hermesv1.HermesInstance, sc *hermesv1.Herm
 		Data: map[string]string{},
 	}
 	for _, f := range sc.Spec.AddWorkspaceFiles {
-		if f.Content != "" {
-			cm.Data[resources.EncodeWorkspacePath(f.Path)] = f.Content
-		}
+		cm.Data[resources.EncodeWorkspacePath(f.Path)] = f.Content
 	}
 	return cm
 }
