@@ -405,7 +405,7 @@ Multi-platform messaging gateway bindings. Every platform is opt-in; tokens are 
 |---|---|---|---|
 | `enabled` | *bool | `false` | Toggle. Enabling requires `botTokenSecretRef`. |
 | `botTokenSecretRef` | SecretKeySelector | nil | Bot API token. Surfaced as `TELEGRAM_BOT_TOKEN`. |
-| `allowedUserIDs` | []int64 | `[]` | Allow-list of Telegram user IDs. Surfaced as `TELEGRAM_ALLOWED_USER_IDS` (comma-separated). |
+| `allowedUserIDs` | []int64 | `[]` | Allow-list of Telegram user IDs. Surfaced as `TELEGRAM_ALLOWED_USERS` (comma-separated). The agent refuses everyone who is not listed or paired. |
 | `webhookURL` | string | `""` | Public HTTPS URL to register with Telegram. Empty = long-poll. |
 
 #### `spec.gateways.discord`
@@ -431,15 +431,15 @@ Multi-platform messaging gateway bindings. Every platform is opt-in; tokens are 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | *bool | `false` | Toggle. Enabling requires `providerSecretRef`. |
-| `providerSecretRef` | SecretKeySelector | nil | Provider credentials. The whole Secret is mounted as env with prefix `WHATSAPP_`. |
+| `providerSecretRef` | SecretKeySelector | nil | Provider credentials. The whole Secret is mounted as env with prefix `WHATSAPP_`, so for the Meta Cloud API name the keys `CLOUD_ACCESS_TOKEN` and `CLOUD_PHONE_NUMBER_ID`. |
 
 #### `spec.gateways.signal`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | *bool | `false` | Toggle. Enabling requires both `phoneNumberSecretRef` and `authTokenSecretRef`. |
-| `phoneNumberSecretRef` | SecretKeySelector | nil | Registered phone number. Surfaced as `SIGNAL_PHONE_NUMBER`. |
-| `authTokenSecretRef` | SecretKeySelector | nil | Auth token for signal-cli-rest-api. Surfaced as `SIGNAL_AUTH_TOKEN`. |
+| `phoneNumberSecretRef` | SecretKeySelector | nil | Registered phone number. Surfaced as `SIGNAL_ACCOUNT`. The agent also needs `SIGNAL_HTTP_URL`, set through `spec.env`. |
+| `authTokenSecretRef` | SecretKeySelector | nil | Required, but hermes-agent does not read it. Surfaced as `SIGNAL_AUTH_TOKEN`. |
 
 ### `spec.profileStore`
 

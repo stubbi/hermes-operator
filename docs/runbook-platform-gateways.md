@@ -188,15 +188,15 @@ spec:
 
 ### Scope
 
-- The operator mounts the entire Secret as environment variables with prefix `WHATSAPP_`. Name your Secret keys accordingly: `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, etc.
+- The operator mounts the entire Secret as environment variables with prefix `WHATSAPP_`. Name the Secret keys without that prefix. hermes-agent reads `WHATSAPP_CLOUD_ACCESS_TOKEN` and `WHATSAPP_CLOUD_PHONE_NUMBER_ID`, so the keys are `CLOUD_ACCESS_TOKEN` and `CLOUD_PHONE_NUMBER_ID`. Both are required.
 - The agent uses these to call `https://graph.facebook.com/v<version>/<phone-number-id>/messages`.
 
 ### Wire into Kubernetes
 
 ```bash
 kubectl create secret generic my-agent-whatsapp \
-  --from-literal=WHATSAPP_ACCESS_TOKEN='<TOKEN>' \
-  --from-literal=WHATSAPP_PHONE_NUMBER_ID='<PHONE_NUMBER_ID>' \
+  --from-literal=CLOUD_ACCESS_TOKEN='<TOKEN>' \
+  --from-literal=CLOUD_PHONE_NUMBER_ID='<PHONE_NUMBER_ID>' \
   -n <namespace>
 ```
 
@@ -207,15 +207,15 @@ spec:
       enabled: true
       providerSecretRef:
         name: my-agent-whatsapp
-        key: WHATSAPP_ACCESS_TOKEN   # key is informational; the whole Secret is mounted
+        key: CLOUD_ACCESS_TOKEN   # key is informational; the whole Secret is mounted
 ```
 
-> Note: `providerSecretRef` identifies the Secret; the operator mounts **all** keys from that Secret as `envFrom.secretRef`, not just the referenced key. Name all keys with the `WHATSAPP_` prefix.
+> Note: `providerSecretRef` identifies the Secret; the operator mounts **all** keys from that Secret as `envFrom.secretRef`, not just the referenced key, and puts `WHATSAPP_` in front of each key.
 
 ### Rotate
 
 1. In Meta Business Manager, revoke the system user token and generate a new one.
-2. Update `WHATSAPP_ACCESS_TOKEN` in the Secret.
+2. Update `CLOUD_ACCESS_TOKEN` in the Secret.
 3. Trigger a rolling restart of the agent StatefulSet.
 
 ### Pitfalls
@@ -229,19 +229,19 @@ spec:
 
 ## Signal
 
-### Acquire (signal-cli-rest-api)
+### Acquire (signal-cli)
 
-The hermes-operator integrates with [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api), a self-hosted HTTP wrapper around signal-cli.
+hermes-agent connects to a [signal-cli](https://github.com/AsamK/signal-cli) daemon in HTTP mode. It uses the daemon's own endpoints (`/api/v1/rpc`, `/api/v1/events` and `/api/v1/check`), which are not the ones of signal-cli-rest-api.
 
-1. Deploy signal-cli-rest-api in your cluster (or externally). Refer to its README for setup.
-2. Register a phone number with the Signal network through signal-cli: `POST /v1/register/<number>` then `POST /v1/register/<number>/verify/<code>`.
-3. Generate an auth token (or use basic auth, depending on your signal-cli-rest-api configuration).
+1. Register a phone number with signal-cli: `signal-cli -a <number> register`, then `signal-cli -a <number> verify <code>`.
+2. Run `signal-cli daemon --http 0.0.0.0:8080` in your cluster (or externally), with the registered account's data directory mounted.
+3. The daemon has no authentication of its own: let only the agent reach it, for example with a NetworkPolicy.
 
 ### Scope
 
-- `SIGNAL_PHONE_NUMBER`: the registered phone number (e.g. `+15551234567`).
-- `SIGNAL_AUTH_TOKEN`: authentication token for the signal-cli-rest-api HTTP API.
-- `SIGNAL_API_URL`: base URL of your signal-cli-rest-api deployment (not managed by the operator: set via `spec.env`).
+- `SIGNAL_ACCOUNT`: the registered phone number (e.g. `+15551234567`), from `phoneNumberSecretRef`.
+- `SIGNAL_HTTP_URL`: base URL of the signal-cli daemon (not managed by the operator: set via `spec.env`). Signal stays off without it.
+- `SIGNAL_AUTH_TOKEN`: from `authTokenSecretRef`. The field is required, but hermes-agent does not use the value; any placeholder works.
 
 ### Wire into Kubernetes
 
@@ -264,21 +264,20 @@ spec:
         name: my-agent-signal
         key: authToken
   env:
-    - name: SIGNAL_API_URL
-      value: "http://signal-cli-rest-api.signal-system.svc.cluster.local:8080"
+    - name: SIGNAL_HTTP_URL
+      value: "http://signal-cli.signal-system.svc.cluster.local:8080"
 ```
 
 ### Rotate
 
-1. Regenerate the auth token in your signal-cli-rest-api deployment.
-2. Update the Secret.
+1. Register the new number with signal-cli.
+2. Update `phoneNumber` in the Secret.
 3. Trigger a rolling restart of the agent StatefulSet.
 
 ### Pitfalls
 
 - **Phone number re-registration**: Re-registering a Signal number invalidates all existing sessions. Do this only intentionally and expect a brief messaging outage.
-- **Self-hosted latency**: signal-cli-rest-api has higher message latency than the native Signal protocol. For low-latency requirements, consider co-locating it with the agent.
-- **NetworkPolicy egress**: The operator's generated NetworkPolicy adds `chat.signal.org:443` to the allowed egress. If you use a self-hosted signal-cli-rest-api in a different namespace, also add an egress rule for its Service via `spec.security.networkPolicy.additionalEgress`.
+- **NetworkPolicy egress**: The operator's generated NetworkPolicy adds `chat.signal.org:443` to the allowed egress. For a signal-cli daemon outside the agent pod, also add an egress rule for its Service via `spec.security.networkPolicy.additionalEgress`.
 - **No FQDN peer support**: On CNIs without FQDN peer support, the `chat.signal.org` rule degrades to port-443 to any destination. See `docs/conventions.md`: Well-known egress endpoints.
 
 ---

@@ -1448,7 +1448,7 @@ _Appears in:_
 
 
 
-SignalGatewaySpec binds the agent to signal-cli-rest-api running as a sidecar
+SignalGatewaySpec binds the agent to a signal-cli HTTP daemon running as a sidecar
 or external service.
 
 
