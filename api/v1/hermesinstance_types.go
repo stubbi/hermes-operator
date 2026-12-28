@@ -187,7 +187,7 @@ type HermesInstanceSpec struct {
 // ImageSpec selects an OCI image.
 // +kubebuilder:validation:XValidation:rule="(has(self.tag) && size(self.tag) > 0 && self.tag != 'latest') || (has(self.digest) && size(self.digest) > 0)",message="spec.image: one of tag or digest must be set and the tag must not be the floating ':latest' (pick a specific upstream release tag or pin a digest)"
 type ImageSpec struct {
-	// +kubebuilder:default="ghcr.io/stubbi/hermes-agent"
+	// Repository is the image repository. Default "ghcr.io/stubbi/hermes-agent".
 	// +optional
 	Repository string `json:"repository,omitempty"`
 
@@ -202,7 +202,7 @@ type ImageSpec struct {
 	// +optional
 	Digest string `json:"digest,omitempty"`
 
-	// +kubebuilder:default=IfNotPresent
+	// PullPolicy of the agent image. Default IfNotPresent.
 	// +kubebuilder:validation:Enum=Always;IfNotPresent;Never
 	// +optional
 	PullPolicy string `json:"pullPolicy,omitempty"`
@@ -218,7 +218,7 @@ type PersistenceSpec struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// +kubebuilder:default="1Gi"
+	// Size of the volume. Default "1Gi".
 	// +optional
 	Size string `json:"size,omitempty"`
 
@@ -430,14 +430,12 @@ type NetworkPolicySpec struct {
 	// Enabled: when true (the default), the operator creates a deny-all
 	// NetworkPolicy plus selective allow rules (DNS + 443 egress + Service ingress
 	// from the same namespace).
-	// +kubebuilder:default=true
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
 	// AllowDNS: emit the standard DNS egress rule (UDP+TCP 53 to any peer).
 	// Default true. Disable only when CoreDNS is reachable via a different
 	// transport (e.g. node-local DNS via hostNetwork).
-	// +kubebuilder:default=true
 	// +optional
 	AllowDNS *bool `json:"allowDNS,omitempty"`
 
@@ -565,7 +563,6 @@ type ServiceSpec struct {
 	// Type is the Service kind. Default ClusterIP (headed): Plan 1 emitted a
 	// headless Service; v1 keeps ClusterIP as the default and lets users opt
 	// into Headless via Type=ClusterIP with ClusterIP="None" through the spec.
-	// +kubebuilder:default=ClusterIP
 	// +kubebuilder:validation:Enum=ClusterIP;NodePort;LoadBalancer
 	// +optional
 	Type corev1.ServiceType `json:"type,omitempty"`
@@ -684,12 +681,11 @@ type ObservabilitySpec struct {
 
 // MetricsSpec controls the agent's Prometheus metrics endpoint.
 type MetricsSpec struct {
-	// +kubebuilder:default=true
+	// Enabled adds the metrics port to the Service. Default true.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Port for the /metrics endpoint.
-	// +kubebuilder:default=9090
+	// Port for the /metrics endpoint. Default 9090.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
@@ -697,7 +693,7 @@ type MetricsSpec struct {
 
 	// Secure: when true, /metrics requires bearer-token auth and uses HTTPS.
 	// The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440).
-	// +kubebuilder:default=false
+	// Default false.
 	// +optional
 	Secure *bool `json:"secure,omitempty"`
 
@@ -730,7 +726,7 @@ type GrafanaDashboardSpec struct {
 // When Enabled is true, the operator emits an unstructured ServiceMonitor; it
 // does not require the Prometheus-Operator CRDs to be installed at compile time.
 type ServiceMonitorSpec struct {
-	// +kubebuilder:default=false
+	// Enabled creates a ServiceMonitor. Default false.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
@@ -755,7 +751,7 @@ type ServiceMonitorSpec struct {
 // PrometheusRuleSpec controls emission of a default PrometheusRule with
 // hermes-agent alerts (HighRestartRate, MetricsDown, etc.).
 type PrometheusRuleSpec struct {
-	// +kubebuilder:default=false
+	// Enabled creates a PrometheusRule. Default false.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
@@ -792,12 +788,11 @@ const (
 
 // LoggingSpec controls the agent's logger configuration via env vars.
 type LoggingSpec struct {
-	// +kubebuilder:default=text
+	// Format of the logs. Default text.
 	// +optional
 	Format LogFormat `json:"format,omitempty"`
 
-	// Level: Plan 3 wires HERMES_LOG_LEVEL on the agent container.
-	// +kubebuilder:default=info
+	// Level: Plan 3 wires HERMES_LOG_LEVEL on the agent container. Default info.
 	// +kubebuilder:validation:Enum=trace;debug;info;warn;error
 	// +optional
 	Level string `json:"level,omitempty"`

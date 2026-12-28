@@ -249,13 +249,6 @@ func (v *HermesInstanceValidator) validateTailscale(ctx context.Context, inst *h
 func validateCommon(inst *hermesv1.HermesInstance) (admission.Warnings, error) {
 	var warns admission.Warnings
 
-	if inst.Spec.Image.Repository == "" {
-		return warns, fmt.Errorf("spec.image.repository is required (set on the instance or via HermesClusterDefaults)")
-	}
-	if inst.Spec.Storage.Persistence.Size == "" {
-		return warns, fmt.Errorf("spec.storage.persistence.size is required")
-	}
-
 	if inst.Spec.Config.Raw != nil && inst.Spec.Config.ConfigMapRef != nil && inst.Spec.Config.MergeMode == "" {
 		warns = append(warns, "spec.config.raw and spec.config.configMapRef are both set without spec.config.mergeMode; defaults to 'replace' (Raw wins)")
 	}

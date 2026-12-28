@@ -18,7 +18,7 @@ func PVCName(inst *hermesv1.HermesInstance) string {
 func BuildPVC(inst *hermesv1.HermesInstance) *corev1.PersistentVolumeClaim {
 	size := inst.Spec.Storage.Persistence.Size
 	if size == "" {
-		size = "1Gi"
+		size = DefaultVolumeSize
 	}
 	return &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{

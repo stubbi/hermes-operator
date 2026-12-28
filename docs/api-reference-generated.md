@@ -561,10 +561,10 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `repository` _string_ |  | ghcr.io/stubbi/hermes-agent | Optional: \{\} <br /> |
+| `repository` _string_ | Repository is the image repository. Default "ghcr.io/stubbi/hermes-agent". |  | Optional: \{\} <br /> |
 | `tag` _string_ | Tag is the container image tag. Either tag or digest must be set; there is<br />no default, because pinning to a mutable tag like :latest can silently pull<br />a broken upstream build. |  | Optional: \{\} <br /> |
 | `digest` _string_ | Digest overrides the tag with an image digest (e.g. sha256:abc...). When set<br />it takes precedence over the tag for the resolved image reference. |  | Optional: \{\} <br /> |
-| `pullPolicy` _string_ |  | IfNotPresent | Enum: [Always IfNotPresent Never] <br />Optional: \{\} <br /> |
+| `pullPolicy` _string_ | PullPolicy of the agent image. Default IfNotPresent. |  | Enum: [Always IfNotPresent Never] <br />Optional: \{\} <br /> |
 
 
 #### IngressSpec
@@ -674,8 +674,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `format` _[LogFormat](#logformat)_ |  | text | Enum: [text json] <br />Optional: \{\} <br /> |
-| `level` _string_ | Level: Plan 3 wires HERMES_LOG_LEVEL on the agent container. | info | Enum: [trace debug info warn error] <br />Optional: \{\} <br /> |
+| `format` _[LogFormat](#logformat)_ | Format of the logs. Default text. |  | Enum: [text json] <br />Optional: \{\} <br /> |
+| `level` _string_ | Level: Plan 3 wires HERMES_LOG_LEVEL on the agent container. Default info. |  | Enum: [trace debug info warn error] <br />Optional: \{\} <br /> |
 
 
 #### MetricsSpec
@@ -692,9 +692,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ |  | true | Optional: \{\} <br /> |
-| `port` _integer_ | Port for the /metrics endpoint. | 9090 | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
-| `secure` _boolean_ | Secure: when true, /metrics requires bearer-token auth and uses HTTPS.<br />The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440). | false | Optional: \{\} <br /> |
+| `enabled` _boolean_ | Enabled adds the metrics port to the Service. Default true. |  | Optional: \{\} <br /> |
+| `port` _integer_ | Port for the /metrics endpoint. Default 9090. |  | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `secure` _boolean_ | Secure: when true, /metrics requires bearer-token auth and uses HTTPS.<br />The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440).<br />Default false. |  | Optional: \{\} <br /> |
 | `grafanaDashboard` _[GrafanaDashboardSpec](#grafanadashboardspec)_ | GrafanaDashboard configures auto-provisioned Grafana dashboard ConfigMaps<br />(operator overview + per-instance). When enabled, the operator emits<br />ConfigMaps labeled grafana_dashboard="1" so the Grafana sidecar provisioner<br />picks them up automatically. |  | Optional: \{\} <br /> |
 
 
@@ -855,8 +855,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ | Enabled: when true (the default), the operator creates a deny-all<br />NetworkPolicy plus selective allow rules (DNS + 443 egress + Service ingress<br />from the same namespace). | true | Optional: \{\} <br /> |
-| `allowDNS` _boolean_ | AllowDNS: emit the standard DNS egress rule (UDP+TCP 53 to any peer).<br />Default true. Disable only when CoreDNS is reachable via a different<br />transport (e.g. node-local DNS via hostNetwork). | true | Optional: \{\} <br /> |
+| `enabled` _boolean_ | Enabled: when true (the default), the operator creates a deny-all<br />NetworkPolicy plus selective allow rules (DNS + 443 egress + Service ingress<br />from the same namespace). |  | Optional: \{\} <br /> |
+| `allowDNS` _boolean_ | AllowDNS: emit the standard DNS egress rule (UDP+TCP 53 to any peer).<br />Default true. Disable only when CoreDNS is reachable via a different<br />transport (e.g. node-local DNS via hostNetwork). |  | Optional: \{\} <br /> |
 | `egressPolicy` _[EgressPolicy](#egresspolicy)_ | EgressPolicy selects the egress baseline. Open (the default when unset)<br />allows TCP/443 to any destination, which the agent relies on for model<br />APIs, chat gateways and the Tailscale control plane. Allowlist removes<br />that any-destination rule; only DNS, allowedEgressCIDRs, additionalEgress<br />and in-cluster sibling rules remain, so every external endpoint the agent<br />needs must be listed explicitly. When unset, inherits from<br />HermesClusterDefaults spec.security.networkPolicy.egressPolicy. |  | Enum: [Open Allowlist] <br />Optional: \{\} <br /> |
 | `allowedIngressNamespaces` _string array_ | AllowedIngressNamespaces is the set of additional namespaces (beyond the<br />instance's own) whose pods may connect to the agent's exposed ports. |  | Optional: \{\} <br /> |
 | `allowedIngressCIDRs` _string array_ | AllowedIngressCIDRs is the set of CIDRs that may connect to the agent's<br />exposed ports. |  | Optional: \{\} <br /> |
@@ -878,7 +878,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `service` _[ServiceDefaults](#servicedefaults)_ |  |  | Optional: \{\} <br /> |
-| `networkPolicy` _[NetworkPolicyDefaults](#networkpolicydefaults)_ |  |  | Optional: \{\} <br /> |
+| `networkPolicy` _[NetworkPolicyDefaults](#networkpolicydefaults)_ | NetworkPolicy is an alias of spec.security.networkPolicy. A field that is<br />set in both places is taken from spec.security.networkPolicy. |  | Optional: \{\} <br /> |
 
 
 #### NetworkingSpec
@@ -969,7 +969,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ |  | true | Optional: \{\} <br /> |
-| `size` _string_ |  | 1Gi | Optional: \{\} <br /> |
+| `size` _string_ | Size of the volume. Default "1Gi". |  | Optional: \{\} <br /> |
 | `storageClassName` _string_ |  |  | Optional: \{\} <br /> |
 
 
@@ -1046,7 +1046,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ |  | false | Optional: \{\} <br /> |
+| `enabled` _boolean_ | Enabled creates a PrometheusRule. Default false. |  | Optional: \{\} <br /> |
 | `additionalRules` _[PrometheusRule](#prometheusrule) array_ | AdditionalRules is a list of user-supplied rules merged onto the operator<br />default ruleset. |  | Optional: \{\} <br /> |
 
 
@@ -1419,7 +1419,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ |  | false | Optional: \{\} <br /> |
+| `enabled` _boolean_ | Enabled creates a ServiceMonitor. Default false. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are extra labels applied onto the ServiceMonitor for Prometheus<br />label-selector matching (e.g. `release: kube-prometheus-stack`). |  | Optional: \{\} <br /> |
 | `interval` _string_ | Interval: default "30s". | 30s | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br />Optional: \{\} <br /> |
 | `scrapeTimeout` _string_ | ScrapeTimeout: default "10s". | 10s | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br />Optional: \{\} <br /> |
@@ -1438,7 +1438,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `type` _[ServiceType](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#servicetype-v1-core)_ | Type is the Service kind. Default ClusterIP (headed): Plan 1 emitted a<br />headless Service; v1 keeps ClusterIP as the default and lets users opt<br />into Headless via Type=ClusterIP with ClusterIP="None" through the spec. | ClusterIP | Enum: [ClusterIP NodePort LoadBalancer] <br />Optional: \{\} <br /> |
+| `type` _[ServiceType](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#servicetype-v1-core)_ | Type is the Service kind. Default ClusterIP (headed): Plan 1 emitted a<br />headless Service; v1 keeps ClusterIP as the default and lets users opt<br />into Headless via Type=ClusterIP with ClusterIP="None" through the spec. |  | Enum: [ClusterIP NodePort LoadBalancer] <br />Optional: \{\} <br /> |
 | `clusterIP` _string_ | ClusterIP: set to "None" for a headless Service. Default empty (api-server allocates). |  | Optional: \{\} <br /> |
 | `ports` _[NamedServicePort](#namedserviceport) array_ | Ports is the list of Service ports. If empty, the operator emits a default<br />"gateway" port on 8443 (matches the StatefulSet's container port). |  | Optional: \{\} <br /> |
 | `annotations` _object (keys:string, values:string)_ | Annotations are applied verbatim onto the Service (LoadBalancer hints, etc.). |  | Optional: \{\} <br /> |

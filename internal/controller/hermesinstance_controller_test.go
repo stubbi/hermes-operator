@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
+	"github.com/paperclipinc/hermes-operator/internal/resources"
 )
 
 // Ptr returns a pointer to v. Local test helper: mirrors resources.Ptr but
@@ -749,3 +750,46 @@ func maximalInstance(name, namespace string) *hermesv1.HermesInstance {
 		},
 	}
 }
+
+// envtest runs without the webhook, like an operator with webhook.enabled=false.
+var _ = Describe("HermesInstance stored without the defaulting webhook", func() {
+	It("stores no defaults that HermesClusterDefaults can set, and still builds every object", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: "partial-blocks", Namespace: "default"}
+		inst := &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+		inst.Spec.Image.Tag = "v1"
+		inst.Spec.Storage.Persistence.Enabled = Ptr(true)
+		inst.Spec.Security.NetworkPolicy.AllowedEgressCIDRs = []string{"10.0.0.0/8"}
+		inst.Spec.Networking.Service.Annotations = map[string]string{"a": "b"}
+		inst.Spec.Observability.ServiceMonitor.Labels = map[string]string{"a": "b"}
+		inst.Spec.Observability.Logging.Level = "debug"
+		Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, inst) })
+
+		stored := &hermesv1.HermesInstance{}
+		Expect(k8sClient.Get(ctx, key, stored)).To(Succeed())
+		Expect(stored.Spec.Image).To(Equal(hermesv1.ImageSpec{Tag: "v1"}))
+		Expect(stored.Spec.Storage.Persistence.Size).To(BeEmpty())
+		Expect(stored.Spec.Security.NetworkPolicy.Enabled).To(BeNil())
+		Expect(stored.Spec.Security.NetworkPolicy.AllowDNS).To(BeNil())
+		Expect(stored.Spec.Networking.Service.Type).To(BeEmpty())
+		Expect(stored.Spec.Observability.Metrics).To(Equal(hermesv1.MetricsSpec{}))
+		Expect(stored.Spec.Observability.ServiceMonitor.Enabled).To(BeNil())
+		Expect(stored.Spec.Observability.PrometheusRule.Enabled).To(BeNil())
+		Expect(stored.Spec.Observability.Logging).To(Equal(hermesv1.LoggingSpec{Level: "debug"}))
+
+		sts, pvc := &appsv1.StatefulSet{}, &corev1.PersistentVolumeClaim{}
+		svc, np := &corev1.Service{}, &networkingv1.NetworkPolicy{}
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: resources.PVCName(inst), Namespace: key.Namespace}, pvc)).To(Succeed())
+			g.Expect(k8sClient.Get(ctx, key, svc)).To(Succeed())
+			g.Expect(k8sClient.Get(ctx, key, np)).To(Succeed())
+		}).Within(60 * time.Second).WithPolling(250 * time.Millisecond).Should(Succeed())
+		Expect(sts.Spec.Template.Spec.Containers[0].Image).To(Equal("ghcr.io/stubbi/hermes-agent:v1"))
+		Expect(sts.Spec.Template.Spec.Containers[0].ImagePullPolicy).To(Equal(corev1.PullIfNotPresent))
+		Expect(pvc.Spec.Resources.Requests[corev1.ResourceStorage]).To(Equal(resource.MustParse("1Gi")))
+		Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+		Expect(svc.Spec.Ports).To(ContainElement(HaveField("Port", int32(9090))))
+	})
+})

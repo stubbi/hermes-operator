@@ -55,44 +55,6 @@ spec:
 }
 
 var negativeCases = []negativeCase{
-	// ── image.repository required ──────────────────────────────────────────────
-	{
-		name: "deny: image.repository empty",
-		yaml: `apiVersion: hermes.agent/v1
-kind: HermesInstance
-metadata:
-  name: neg-no-image-repo
-spec:
-  image:
-    repository: ""
-    tag: "v1.0.0"
-  storage:
-    persistence:
-      enabled: true
-      size: 1Gi
-`,
-		wantErrSubstring: "image.repository",
-	},
-
-	// ── storage.persistence.size required ──────────────────────────────────────
-	{
-		name: `deny: storage.persistence.size empty`,
-		yaml: `apiVersion: hermes.agent/v1
-kind: HermesInstance
-metadata:
-  name: neg-no-storage-size
-spec:
-  image:
-    repository: ghcr.io/stubbi/hermes-agent
-    tag: "v1.0.0"
-  storage:
-    persistence:
-      enabled: true
-      size: ""
-`,
-		wantErrSubstring: "storage.persistence.size",
-	},
-
 	// ── selfConfigure.enabled=true requires protectedKeys ─────────────────────
 	{
 		name: "deny: selfConfigure enabled without protectedKeys",
