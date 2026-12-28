@@ -587,8 +587,11 @@ Defaults the defaultable subset of `NetworkingSpec`.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `spec.networking.service.type` | `string` (enum) | `""` (operator default `ClusterIP` applies) | Default Service type for all instances. Allowed: `ClusterIP`, `NodePort`, `LoadBalancer`. |
-| `spec.networking.networkPolicy.enabled` | `*bool` | `nil` | Default NetworkPolicy enablement (duplicated from `spec.security.networkPolicy` for convenience; instance-level `spec.security.networkPolicy` takes precedence). |
-| `spec.networking.networkPolicy.allowDNS` | `*bool` | `nil` | Default DNS egress rule enablement. |
+| `spec.networking.networkPolicy.enabled` | `*bool` | `nil` | Alias of `spec.security.networkPolicy.enabled`. |
+| `spec.networking.networkPolicy.allowDNS` | `*bool` | `nil` | Alias of `spec.security.networkPolicy.allowDNS`. |
+| `spec.networking.networkPolicy.egressPolicy` | `string` (enum) | `""` | Alias of `spec.security.networkPolicy.egressPolicy`. |
+
+Each NetworkPolicy field is resolved on its own, first match wins: `spec.security.networkPolicy` of the instance, then `spec.security.networkPolicy` of the cluster defaults, then `spec.networking.networkPolicy` of the cluster defaults.
 
 ### hcd spec.resources
 

@@ -146,3 +146,47 @@ func TestApplyClusterDefaults_EgressPolicy(t *testing.T) {
 	ApplyClusterDefaults(explicit, hcd)
 	assert.Equal(t, hermesv1.EgressPolicyOpen, explicit.Spec.Security.NetworkPolicy.EgressPolicy)
 }
+
+func TestApplyClusterDefaults_NetworkPolicyPrecedence(t *testing.T) {
+	t.Parallel()
+	type policy = hermesv1.NetworkPolicyDefaults
+	allowlist, open := hermesv1.EgressPolicyAllowlist, hermesv1.EgressPolicyOpen
+	for name, tc := range map[string]struct {
+		instance, security, networking, want policy
+	}{
+		"nothing set": {},
+		"only networking": {
+			networking: policy{Enabled: Ptr(false), AllowDNS: Ptr(false), EgressPolicy: allowlist},
+			want:       policy{Enabled: Ptr(false), AllowDNS: Ptr(false), EgressPolicy: allowlist},
+		},
+		"security wins over networking": {
+			security:   policy{Enabled: Ptr(true), AllowDNS: Ptr(true), EgressPolicy: open},
+			networking: policy{Enabled: Ptr(false), AllowDNS: Ptr(false), EgressPolicy: allowlist},
+			want:       policy{Enabled: Ptr(true), AllowDNS: Ptr(true), EgressPolicy: open},
+		},
+		"the instance wins over both": {
+			instance:   policy{Enabled: Ptr(true), AllowDNS: Ptr(true), EgressPolicy: open},
+			security:   policy{Enabled: Ptr(false), AllowDNS: Ptr(false), EgressPolicy: allowlist},
+			networking: policy{Enabled: Ptr(false), AllowDNS: Ptr(false), EgressPolicy: allowlist},
+			want:       policy{Enabled: Ptr(true), AllowDNS: Ptr(true), EgressPolicy: open},
+		},
+		"each field on its own": {
+			instance:   policy{Enabled: Ptr(true)},
+			security:   policy{Enabled: Ptr(false), AllowDNS: Ptr(true)},
+			networking: policy{Enabled: Ptr(false), AllowDNS: Ptr(false), EgressPolicy: allowlist},
+			want:       policy{Enabled: Ptr(true), AllowDNS: Ptr(true), EgressPolicy: allowlist},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst, hcd := &hermesv1.HermesInstance{}, &hermesv1.HermesClusterDefaults{}
+			inst.Spec.Security.NetworkPolicy.Enabled = tc.instance.Enabled
+			inst.Spec.Security.NetworkPolicy.AllowDNS = tc.instance.AllowDNS
+			inst.Spec.Security.NetworkPolicy.EgressPolicy = tc.instance.EgressPolicy
+			hcd.Spec.Security.NetworkPolicy, hcd.Spec.Networking.NetworkPolicy = tc.security, tc.networking
+			ApplyClusterDefaults(inst, hcd)
+			got := inst.Spec.Security.NetworkPolicy
+			assert.Equal(t, tc.want, policy{Enabled: got.Enabled, AllowDNS: got.AllowDNS, EgressPolicy: got.EgressPolicy})
+		})
+	}
+}
