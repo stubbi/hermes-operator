@@ -1,0 +1,55 @@
+{{- if .Values.metrics.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "hermes-operator.fullname" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "hermes-operator.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "hermes-operator.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: {{ ternary "https" "http" .Values.metrics.secure }}
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+{{- if and .Values.metrics.secure .Values.createRBAC }}
+---
+# Lets the operator check the token and the permissions of a scraper.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hermes-operator.fullname" . }}-metrics-auth
+  labels: {{- include "hermes-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "hermes-operator.fullname" . }}-metrics-auth
+  labels: {{- include "hermes-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "hermes-operator.fullname" . }}-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hermes-operator.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# For the ServiceAccount of the scraper. Nothing is bound to it by default.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hermes-operator.fullname" . }}-metrics-reader
+  labels: {{- include "hermes-operator.labels" . | nindent 4 }}
+rules:
+  - nonResourceURLs: [/metrics]
+    verbs: [get]
+{{- end }}
+{{- end }}

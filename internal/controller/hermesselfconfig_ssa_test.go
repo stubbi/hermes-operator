@@ -114,4 +114,90 @@ var _ = Describe("HermesSelfConfig: GitOps coexistence (SSA)", func() {
 			g.Expect(inst2.Spec.Env).To(ContainElement(corev1.EnvVar{Name: "TZ", Value: "UTC"}))
 		}).Within(ssaTimeout).WithPolling(ssaPoll).Should(Succeed(), "env var must survive Flux re-apply: no flap")
 	})
+
+	It("keeps what earlier actions and earlier requests added", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: ssaName, Namespace: ssaNS}
+		Expect(k8sClient.Create(ctx, &hermesv1.HermesInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: ssaName, Namespace: ssaNS},
+			Spec: hermesv1.HermesInstanceSpec{
+				Image: hermesv1.ImageSpec{Repository: "ghcr.io/stubbi/hermes-agent", Tag: "v1.0.0"},
+				SelfConfigure: hermesv1.SelfConfigureSpec{
+					Enabled:        Ptr(true),
+					AllowedActions: []hermesv1.SelfConfigAction{hermesv1.ActionSkills, hermesv1.ActionEnvVars},
+				},
+			},
+		})).To(Succeed())
+
+		request := func(name string, spec hermesv1.HermesSelfConfigSpec) {
+			GinkgoHelper()
+			spec.InstanceRef = ssaName
+			sc := &hermesv1.HermesSelfConfig{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ssaNS}, Spec: spec}
+			Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: ssaNS}, sc)).To(Succeed())
+				g.Expect(sc.Status.Phase).To(Equal(hermesv1.SelfConfigPhaseApplied), sc.Status.DenyReason)
+			}).Within(ssaTimeout).WithPolling(ssaPoll).Should(Succeed())
+		}
+		added := func() (skills []string, env map[string]string) {
+			GinkgoHelper()
+			inst := &hermesv1.HermesInstance{}
+			Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+			env = map[string]string{}
+			for _, e := range inst.Spec.Env {
+				env[e.Name] = e.Value
+			}
+			for _, s := range inst.Spec.Skills {
+				skills = append(skills, s.Source)
+			}
+			return skills, env
+		}
+
+		By("one request with a skill and a variable")
+		request("ssa-both", hermesv1.HermesSelfConfigSpec{
+			AddSkills:  []hermesv1.SelfConfigSkill{{Source: "git+https://example.test/one"}},
+			AddEnvVars: []hermesv1.SelfConfigEnvVar{{Name: "TZ", Value: "UTC"}},
+		})
+		skills, env := added()
+		Expect(skills).To(ConsistOf("git+https://example.test/one"))
+		Expect(env).To(Equal(map[string]string{"TZ": "UTC"}))
+
+		By("a later request with another variable")
+		request("ssa-later", hermesv1.HermesSelfConfigSpec{AddEnvVars: []hermesv1.SelfConfigEnvVar{{Name: "LANG", Value: "C"}}})
+		skills, env = added()
+		Expect(skills).To(ConsistOf("git+https://example.test/one"))
+		Expect(env).To(Equal(map[string]string{"TZ": "UTC", "LANG": "C"}))
+
+		By("a later request that changes a variable of an earlier one")
+		request("ssa-change", hermesv1.HermesSelfConfigSpec{AddEnvVars: []hermesv1.SelfConfigEnvVar{{Name: "TZ", Value: "Europe/Paris"}}})
+		skills, env = added()
+		Expect(skills).To(ConsistOf("git+https://example.test/one"))
+		Expect(env).To(Equal(map[string]string{"TZ": "Europe/Paris", "LANG": "C"}))
+
+		By("another manager taking over a value: later requests do not claim it back")
+		flux := func(value string, opts ...client.PatchOption) error {
+			return k8sClient.Patch(ctx, &hermesv1.HermesInstance{
+				TypeMeta:   metav1.TypeMeta{APIVersion: hermesv1.GroupVersion.String(), Kind: "HermesInstance"},
+				ObjectMeta: metav1.ObjectMeta{Name: ssaName, Namespace: ssaNS},
+				Spec:       hermesv1.HermesInstanceSpec{Env: []corev1.EnvVar{{Name: "LANG", Value: value}}},
+			}, client.Apply, append(opts, client.FieldOwner("flux-controller"))...)
+		}
+		Expect(flux("en_US", client.ForceOwnership)).To(Succeed())
+		request("ssa-reference", hermesv1.HermesSelfConfigSpec{AddEnvVars: []hermesv1.SelfConfigEnvVar{{
+			Name:      "KEY",
+			ValueFrom: &hermesv1.SelfConfigEnvVarSource{SecretKeyRef: &hermesv1.SelfConfigKeySelector{Name: "keys", Key: "one"}},
+		}}})
+		Expect(flux("de_DE")).To(Succeed(), "no conflict without force")
+		request("ssa-last", hermesv1.HermesSelfConfigSpec{AddEnvVars: []hermesv1.SelfConfigEnvVar{{Name: "LAST", Value: "1"}}})
+		skills, env = added()
+		Expect(skills).To(ConsistOf("git+https://example.test/one"))
+		Expect(env).To(Equal(map[string]string{"TZ": "Europe/Paris", "LANG": "de_DE", "KEY": "", "LAST": "1"}))
+		inst := &hermesv1.HermesInstance{}
+		Expect(k8sClient.Get(ctx, key, inst)).To(Succeed())
+		for _, e := range inst.Spec.Env {
+			if e.Name == "KEY" {
+				Expect(e.ValueFrom.SecretKeyRef.Name).To(Equal("keys"))
+			}
+		}
+	})
 })

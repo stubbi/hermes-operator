@@ -202,7 +202,7 @@ func BuildStatefulSet(inst *hermesv1.HermesInstance, extraInits []corev1.Contain
 		RestartPolicy:                 corev1.RestartPolicyAlways,
 		DNSPolicy:                     corev1.DNSClusterFirst,
 		SchedulerName:                 "default-scheduler",
-		TerminationGracePeriodSeconds: Ptr(int64(30)),
+		TerminationGracePeriodSeconds: terminationGracePeriodSeconds(inst),
 		ShareProcessNamespace:         shareProcessNamespace(inst),
 		SecurityContext:               podSecurityCtx,
 		NodeSelector:                  inst.Spec.Scheduling.NodeSelector,
@@ -406,6 +406,19 @@ func runtimeClassName(inst *hermesv1.HermesInstance) *string {
 		return nil
 	}
 	return Ptr(inst.Spec.Scheduling.RuntimeClassName)
+}
+
+// defaultTerminationGracePeriodSeconds matches the Kubernetes pod default. It is
+// set explicitly so the API server never has to default the field.
+const defaultTerminationGracePeriodSeconds int64 = 30
+
+// terminationGracePeriodSeconds returns the pod-level grace period. An explicit
+// value is honored verbatim, including 0 (kill immediately).
+func terminationGracePeriodSeconds(inst *hermesv1.HermesInstance) *int64 {
+	if v := inst.Spec.Availability.TerminationGracePeriodSeconds; v != nil {
+		return Ptr(*v)
+	}
+	return Ptr(defaultTerminationGracePeriodSeconds)
 }
 
 func imageRef(inst *hermesv1.HermesInstance) string {

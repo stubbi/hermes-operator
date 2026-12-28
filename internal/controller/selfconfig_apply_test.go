@@ -11,12 +11,25 @@ You may obtain a copy of the License at
 package controller
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/tools/record"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
@@ -170,4 +183,64 @@ func TestBuildProfileSnapshotPayload_PopulatesJob(t *testing.T) {
 	job := buildProfileSnapshotPayload(parentInstance(), sc, time.Date(2026, 5, 12, 8, 0, 0, 0, time.UTC))
 	assert.NotNil(t, job)
 	assert.Equal(t, "my-hermes-snapshot-user-42-20260512080000", job.Name)
+}
+
+func TestIsTransient(t *testing.T) {
+	gr := schema.GroupResource{Group: "hermes.agent", Resource: "hermesinstances"}
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"none":                       {nil, false},
+		"parent changed":             {apierrors.NewConflict(gr, "demo", errors.New("object has been modified")), true},
+		"field-manager conflict":     {apierrors.NewApplyConflict([]metav1.StatusCause{{Type: metav1.CauseTypeFieldManagerConflict}}, "conflict"), false},
+		"webhook not reachable":      {apierrors.NewInternalError(errors.New("failed calling webhook: connection refused")), true},
+		"too many requests":          {apierrors.NewTooManyRequests("slow down", 1), true},
+		"API server not reachable":   {&url.Error{Op: "Patch", URL: "https://10.0.0.1", Err: errors.New("connection refused")}, true},
+		"refused by a webhook":       {apierrors.NewForbidden(gr, "demo", errors.New("denied")), false},
+		"invalid":                    {apierrors.NewInvalid(schema.GroupKind{Kind: "HermesInstance"}, "demo", nil), false},
+		"request cannot be honoured": {errors.New("addProfileSnapshot requires .spec.profileStore.honcho.enabled=true"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.err
+			if err != nil {
+				err = fmt.Errorf("parent SSA: %w", err) // as applyAll returns it
+			}
+			assert.Equal(t, tc.want, isTransient(err))
+		})
+	}
+}
+
+func TestSelfConfigIsTriedAgainAfterATransientError(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	require.NoError(t, hermesv1.AddToScheme(scheme))
+	parent := parentInstance()
+	parent.Spec.SelfConfigure.Enabled = Ptr(true)
+	parent.Spec.SelfConfigure.AllowedActions = []hermesv1.SelfConfigAction{hermesv1.ActionEnvVars}
+	sc := &hermesv1.HermesSelfConfig{ObjectMeta: metav1.ObjectMeta{Name: "request", Namespace: parent.Namespace, Generation: 1}}
+	sc.Spec.InstanceRef = parent.Name
+	sc.Spec.AddEnvVars = []hermesv1.SelfConfigEnvVar{{Name: "TZ", Value: "UTC"}}
+
+	applies := 0
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(parent, sc).WithStatusSubresource(sc).
+		WithInterceptorFuncs(interceptor.Funcs{Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			applies++
+			if applies == 1 {
+				return apierrors.NewInternalError(errors.New("failed calling webhook: connection refused"))
+			}
+			return nil
+		}}).Build()
+	r := &HermesSelfConfigReconciler{Client: c, Scheme: scheme, Recorder: record.NewFakeRecorder(10)}
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sc)}
+
+	_, err := r.Reconcile(ctx, req)
+	require.Error(t, err, "controller-runtime tries again only after an error")
+	require.NoError(t, c.Get(ctx, req.NamespacedName, sc))
+	assert.Empty(t, sc.Status.Phase)
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, sc))
+	assert.Equal(t, hermesv1.SelfConfigPhaseApplied, sc.Status.Phase)
 }

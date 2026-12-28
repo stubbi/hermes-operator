@@ -252,7 +252,7 @@ spec:
     - name: hermes-operator
       image: ghcr.io/stubbi/hermes-operator:v0.2.0 # x-release-please-version
     - name: hermes-agent
-      image: ghcr.io/stubbi/hermes-agent:v2026.5.29.2
+      image: ghcr.io/stubbi/hermes-agent:v0.16.0
   customresourcedefinitions:
     owned:
       - name: hermesinstances.hermes.agent

@@ -34,6 +34,7 @@ is computed at the end of every reconcile:
 |---|---|---|
 | True | `AllSubsystemsReady` | Every other condition that is set on the object reports `True`. Includes `StorageReady`, `ConfigReady`, `SecretsReady`, `NetworkPolicyReady` (when network policy is enabled), `RBACReady`, `GatewayReady` (when any gateway is enabled), `ProfileStoreReady` (when Honcho is enabled), `WebhookReady`. Auto-update/backup/restore/migration conditions do **not** suppress Ready; they are advisory. |
 | False | `SubsystemsPending` | At least one subsystem condition is `False`. `message` lists the failing subsystems comma-separated. |
+| False | `StatefulSetNotReady` | The StatefulSet has not finished rolling out the current spec: a replica still runs the previous pod template or is not ready yet. |
 | False | `Suspended` | `spec.suspended=true`. The instance is intentionally scaled to zero; Ready is `False` so dashboards page on accidental suspension, not on intentional ones. The `message` says "Suspended by spec.suspended=true". |
 | Unknown | `Reconciling` | Set on first reconcile before subsystems have all reported. Transitions out within seconds. |
 
