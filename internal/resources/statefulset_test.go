@@ -310,6 +310,41 @@ func TestBuildStatefulSet_TopologySpread(t *testing.T) {
 	assert.Len(t, sts.Spec.Template.Spec.TopologySpreadConstraints, 1)
 }
 
+func TestBuildStatefulSet_TerminationGracePeriod(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		in   *int64
+		want int64
+	}{
+		"unset keeps the Kubernetes default": {in: nil, want: 30},
+		"explicit value is used":             {in: Ptr(int64(120)), want: 120},
+		"explicit zero is not the default":   {in: Ptr(int64(0)), want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := minimalInstance()
+			inst.Spec.Availability.TerminationGracePeriodSeconds = tc.in
+			got := BuildStatefulSet(inst, nil).Spec.Template.Spec.TerminationGracePeriodSeconds
+			if assert.NotNil(t, got, "always rendered, so the API server has nothing to default") {
+				assert.Equal(t, tc.want, *got)
+			}
+		})
+	}
+}
+
+func TestBuildStatefulSet_TerminationGracePeriodIndependentOfProbes(t *testing.T) {
+	t.Parallel()
+	inst := minimalInstance()
+	inst.Spec.Probes.Liveness = &corev1.Probe{TerminationGracePeriodSeconds: Ptr(int64(90))}
+	tpl := BuildStatefulSet(inst, nil).Spec.Template.Spec
+	assert.Equal(t, int64(30), *tpl.TerminationGracePeriodSeconds, "a probe grace must not leak into the pod grace")
+
+	inst.Spec.Availability.TerminationGracePeriodSeconds = Ptr(int64(120))
+	tpl = BuildStatefulSet(inst, nil).Spec.Template.Spec
+	assert.Equal(t, int64(120), *tpl.TerminationGracePeriodSeconds)
+	assert.Equal(t, int64(90), *tpl.Containers[0].LivenessProbe.TerminationGracePeriodSeconds)
+}
+
 func TestBuildStatefulSet_InitContainersAndSidecars(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance()

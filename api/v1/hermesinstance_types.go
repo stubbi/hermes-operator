@@ -65,7 +65,8 @@ type HermesInstanceSpec struct {
 	// +optional
 	Observability ObservabilitySpec `json:"observability,omitempty"`
 
-	// Availability sets PDB, HPA, and topology-spread constraints.
+	// Availability sets PDB, HPA, topology-spread constraints, and the pod
+	// termination grace period.
 	// +optional
 	Availability AvailabilitySpec `json:"availability,omitempty"`
 
@@ -802,7 +803,8 @@ type LoggingSpec struct {
 	Level string `json:"level,omitempty"`
 }
 
-// AvailabilitySpec bundles PDB, HPA, and topology-spread.
+// AvailabilitySpec bundles PDB, HPA, topology-spread, and the pod termination
+// grace period.
 type AvailabilitySpec struct {
 	// +optional
 	PodDisruptionBudget PDBSpec `json:"podDisruptionBudget,omitempty"`
@@ -812,6 +814,16 @@ type AvailabilitySpec struct {
 
 	// +optional
 	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
+
+	// TerminationGracePeriodSeconds is the time the kubelet waits between SIGTERM
+	// and SIGKILL when the agent pod is deleted: rollouts, node drains, evictions
+	// and manual deletes. Default 30 when unset. Raise it when the agent needs
+	// longer to drain in-flight work and close its gateways. Probe-level
+	// terminationGracePeriodSeconds (spec.probes) is independent and only applies
+	// to restarts triggered by that probe.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
 }
 
 // PDBSpec controls PodDisruptionBudget emission.

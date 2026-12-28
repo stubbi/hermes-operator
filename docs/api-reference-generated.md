@@ -73,7 +73,8 @@ _Appears in:_
 
 
 
-AvailabilitySpec bundles PDB, HPA, and topology-spread.
+AvailabilitySpec bundles PDB, HPA, topology-spread, and the pod termination
+grace period.
 
 
 
@@ -85,6 +86,7 @@ _Appears in:_
 | `podDisruptionBudget` _[PDBSpec](#pdbspec)_ |  |  | Optional: \{\} <br /> |
 | `horizontalPodAutoscaler` _[HPASpec](#hpaspec)_ |  |  | Optional: \{\} <br /> |
 | `topologySpreadConstraints` _[TopologySpreadConstraint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#topologyspreadconstraint-v1-core) array_ |  |  | Optional: \{\} <br /> |
+| `terminationGracePeriodSeconds` _integer_ | TerminationGracePeriodSeconds is the time the kubelet waits between SIGTERM<br />and SIGKILL when the agent pod is deleted: rollouts, node drains, evictions<br />and manual deletes. Default 30 when unset. Raise it when the agent needs<br />longer to drain in-flight work and close its gateways. Probe-level<br />terminationGracePeriodSeconds (spec.probes) is independent and only applies<br />to restarts triggered by that probe. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 
 
 #### BackupS3Spec
@@ -424,7 +426,7 @@ _Appears in:_
 | `storage` _[StorageSpec](#storagespec)_ | Storage controls the PVC backing ~/.hermes for this instance. |  | Optional: \{\} <br /> |
 | `networking` _[NetworkingSpec](#networkingspec)_ | Networking exposes the agent via Service / Ingress. |  | Optional: \{\} <br /> |
 | `observability` _[ObservabilitySpec](#observabilityspec)_ | Observability turns on metrics, ServiceMonitor, PrometheusRule, and logging. |  | Optional: \{\} <br /> |
-| `availability` _[AvailabilitySpec](#availabilityspec)_ | Availability sets PDB, HPA, and topology-spread constraints. |  | Optional: \{\} <br /> |
+| `availability` _[AvailabilitySpec](#availabilityspec)_ | Availability sets PDB, HPA, topology-spread constraints, and the pod<br />termination grace period. |  | Optional: \{\} <br /> |
 | `probes` _[ProbesSpec](#probesspec)_ | Probes lets users override the built-in liveness/readiness/startup probes. |  | Optional: \{\} <br /> |
 | `scheduling` _[SchedulingSpec](#schedulingspec)_ | Scheduling targets the agent pod at specific nodes. |  | Optional: \{\} <br /> |
 | `shareProcessNamespace` _boolean_ | ShareProcessNamespace enables PID namespace sharing between all containers<br />in the pod. Defaults to false: the upstream hermes-agent image runs under<br />s6-overlay, whose /init must be PID 1 (s6-overlay-suexec aborts otherwise),<br />and s6 already reaps zombies non-blocking on SIGCHLD — so sharing the process<br />namespace (which makes the pause container PID 1) is both incompatible and<br />unnecessary.<br />Security note: enabling this lets every container in the pod see and signal<br />every other container's processes. A compromised sidecar could send signals<br />to the agent and vice versa. Leave false to keep per-container PID isolation. | false | Optional: \{\} <br /> |
