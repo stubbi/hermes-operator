@@ -21,7 +21,7 @@ chart under `ghcr.io/stubbi` instead of `ghcr.io/paperclipinc`:
 | Operator image | `ghcr.io/paperclipinc/hermes-operator` | `ghcr.io/stubbi/hermes-operator` |
 | Agent image | `ghcr.io/paperclipinc/hermes-agent` | `ghcr.io/stubbi/hermes-agent` |
 
-The CRD default for `spec.image.repository` (HermesInstance and
+The default for `spec.image.repository` (HermesInstance and
 HermesClusterDefaults) follows, so an instance that leaves the repository
 unset pulls its tag from `ghcr.io/stubbi/hermes-agent` after the upgrade.
 
@@ -31,6 +31,34 @@ from wherever they point; the old `ghcr.io/paperclipinc` images stay
 available. Instances that rely on the default repository need their tag to
 exist under `ghcr.io/stubbi/hermes-agent` (`v0.16.0` and newer agent images are
 published there).
+
+### HermesClusterDefaults reach the omitted fields of a block that is set in part
+
+**What changed.** An instance that set one field of a block used to get the
+built-in values for the other fields of that block, also when
+`HermesClusterDefaults` had a value for them. With a cluster default of
+`image.repository: mirror.example.com/hermes-agent`, an instance with only
+`image.tag` got `ghcr.io/stubbi/hermes-agent`. It now gets the mirror. The same
+goes for `image.pullPolicy`, `storage.persistence.size`,
+`security.networkPolicy`, `networking.service.type`, and the metrics,
+ServiceMonitor, PrometheusRule and logging fields of `observability`.
+
+**Who is affected.** New instances, in clusters that have a
+`HermesClusterDefaults`. Existing instances keep what they have: the built-in
+values were stored in them when they were created, and a stored value counts as
+explicit. Without a `HermesClusterDefaults` the built-in values stay the same.
+
+**What to do.** Nothing, to keep an existing instance as it is. To make it follow
+the cluster defaults, remove the stored value. The webhook fills in the cluster
+default in the same request:
+
+```bash
+kubectl -n agents patch hermesinstance demo --type=json \
+  -p '[{"op":"remove","path":"/spec/image/repository"}]'
+```
+
+Applying a manifest again without the field is not enough, because the field was
+never part of the applied manifest. A volume that exists keeps its size.
 
 ## 0.2.0
 

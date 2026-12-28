@@ -520,6 +520,8 @@ Exposes the hermes gateway over a Tailscale tailnet via an operator-managed side
 
 HermesClusterDefaults provides cluster-wide defaults applied by the defaulting webhook when a HermesInstance leaves a field nil. An explicit value on the instance always wins. Only one instance of this resource should exist, named `cluster`.
 
+Each field is resolved on its own, first match wins: the instance, then the cluster defaults, then the default listed in these tables. Setting one field of a block does not opt out of the cluster defaults for the others. The result is stored in the instance when it is created or changed, so a later change of the cluster defaults does not reach the fields that an instance has stored. [Upgrade notes](upgrade-notes.md) show how to make an existing instance follow them.
+
 ### hcd spec.image
 
 Same schema as `HermesInstance.spec.image`. Used as the cluster-wide default image when `spec.image` is omitted on an instance.

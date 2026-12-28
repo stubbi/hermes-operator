@@ -3035,14 +3035,14 @@ spec:
                       it takes precedence over the tag for the resolved image reference.
                     type: string
                   pullPolicy:
-                    default: IfNotPresent
+                    description: PullPolicy of the agent image. Default IfNotPresent.
                     enum:
                     - Always
                     - IfNotPresent
                     - Never
                     type: string
                   repository:
-                    default: ghcr.io/stubbi/hermes-agent
+                    description: Repository is the image repository. Default "ghcr.io/stubbi/hermes-agent".
                     type: string
                   tag:
                     description: |-
@@ -4841,7 +4841,6 @@ spec:
                         - name
                         x-kubernetes-list-type: map
                       type:
-                        default: ClusterIP
                         description: |-
                           Type is the Service kind. Default ClusterIP (headed): Plan 1 emitted a
                           headless Service; v1 keeps ClusterIP as the default and lets users opt
@@ -4862,16 +4861,14 @@ spec:
                       via env vars.
                     properties:
                       format:
-                        default: text
-                        description: LogFormat is the agent's log output format.
+                        description: Format of the logs. Default text.
                         enum:
                         - text
                         - json
                         type: string
                       level:
-                        default: info
                         description: 'Level: Plan 3 wires HERMES_LOG_LEVEL on the
-                          agent container.'
+                          agent container. Default info.'
                         enum:
                         - trace
                         - debug
@@ -4885,7 +4882,8 @@ spec:
                       endpoint.
                     properties:
                       enabled:
-                        default: true
+                        description: Enabled adds the metrics port to the Service.
+                          Default true.
                         type: boolean
                       grafanaDashboard:
                         description: |-
@@ -4912,17 +4910,16 @@ spec:
                             type: object
                         type: object
                       port:
-                        default: 9090
-                        description: Port for the /metrics endpoint.
+                        description: Port for the /metrics endpoint. Default 9090.
                         format: int32
                         maximum: 65535
                         minimum: 1
                         type: integer
                       secure:
-                        default: false
                         description: |-
                           Secure: when true, /metrics requires bearer-token auth and uses HTTPS.
                           The ServiceMonitor scheme/scrape settings must agree (lesson #435/#440).
+                          Default false.
                         type: boolean
                     type: object
                   prometheusRule:
@@ -4962,7 +4959,7 @@ spec:
                           type: object
                         type: array
                       enabled:
-                        default: false
+                        description: Enabled creates a PrometheusRule. Default false.
                         type: boolean
                     type: object
                   serviceMonitor:
@@ -4972,7 +4969,7 @@ spec:
                       does not require the Prometheus-Operator CRDs to be installed at compile time.
                     properties:
                       enabled:
-                        default: false
+                        description: Enabled creates a ServiceMonitor. Default false.
                         type: boolean
                       interval:
                         default: 30s
@@ -7138,7 +7135,6 @@ spec:
                           type: object
                         type: array
                       allowDNS:
-                        default: true
                         description: |-
                           AllowDNS: emit the standard DNS egress rule (UDP+TCP 53 to any peer).
                           Default true. Disable only when CoreDNS is reachable via a different
@@ -7182,7 +7178,6 @@ spec:
                         - Allowlist
                         type: string
                       enabled:
-                        default: true
                         description: |-
                           Enabled: when true (the default), the operator creates a deny-all
                           NetworkPolicy plus selective allow rules (DNS + 443 egress + Service ingress
@@ -9058,7 +9053,7 @@ spec:
                         default: true
                         type: boolean
                       size:
-                        default: 1Gi
+                        description: Size of the volume. Default "1Gi".
                         type: string
                       storageClassName:
                         type: string

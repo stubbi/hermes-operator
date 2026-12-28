@@ -14,7 +14,6 @@ rule requires adding a row; CI fails if you forget. The table covers:
 - `selfConfigure.enabled` without `protectedKeys` (spec §7.3)
 - `config.raw` and `config.configMapRef` mutual exclusion (spec §7.3)
 - Invalid storage quantity strings (`1XB`, whitespace, etc.)
-- Empty `image.repository` with no `HermesClusterDefaults`
 - Gateways `.enabled: true` without `tokenSecretRef`
 - `backup.onDelete: true` without `backup.s3`
 - `autoUpdate.enabled` with empty `source.registry`

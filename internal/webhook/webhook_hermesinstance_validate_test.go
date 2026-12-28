@@ -15,17 +15,12 @@ import (
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
 
-func TestValidator_DenyEmptyImageRepository(t *testing.T) {
+// The builders have a value for everything an instance can leave out.
+func TestValidator_AllowsAnEmptySpec(t *testing.T) {
 	t.Parallel()
 	v := &HermesInstanceValidator{}
-	inst := &hermesv1.HermesInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"},
-		Spec: hermesv1.HermesInstanceSpec{
-			Storage: hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "1Gi"}},
-		},
-	}
-	_, err := v.ValidateCreate(context.Background(), inst)
-	assert.Error(t, err, "image.repository is required")
+	_, err := v.ValidateCreate(context.Background(), &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"}})
+	assert.NoError(t, err)
 }
 
 func TestValidator_RuntimeSetWarnsDeprecated(t *testing.T) {

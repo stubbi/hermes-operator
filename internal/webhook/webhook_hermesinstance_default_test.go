@@ -10,9 +10,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
+	"github.com/paperclipinc/hermes-operator/internal/resources"
 )
 
 func newScheme(t *testing.T) *runtime.Scheme {
@@ -189,4 +191,100 @@ func TestApplyClusterDefaults_NetworkPolicyPrecedence(t *testing.T) {
 			assert.Equal(t, tc.want, policy{Enabled: got.Enabled, AllowDNS: got.AllowDNS, EgressPolicy: got.EgressPolicy})
 		})
 	}
+}
+
+// Every value of an instance that sets one field in each block, with and without
+// cluster defaults.
+func TestDefaulter_FillsTheRestOfAPartialBlock(t *testing.T) {
+	t.Parallel()
+	partial := func() *hermesv1.HermesInstance {
+		inst := &hermesv1.HermesInstance{}
+		inst.Spec.Image.Tag = "v1"
+		inst.Spec.Storage.Persistence.Enabled = Ptr(true)
+		inst.Spec.Security.NetworkPolicy.AllowedEgressCIDRs = []string{"10.0.0.0/8"}
+		inst.Spec.Networking.Service.Annotations = map[string]string{"a": "b"}
+		inst.Spec.Observability.Metrics.Enabled = Ptr(true)
+		inst.Spec.Observability.Logging.Level = "debug"
+		return inst
+	}
+	cluster := &hermesv1.HermesClusterDefaults{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
+		Spec: hermesv1.HermesClusterDefaultsSpec{
+			Image:      hermesv1.ImageSpec{Repository: "mirror.example.com/hermes-agent", PullPolicy: "Always"},
+			Storage:    hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "10Gi"}},
+			Security:   hermesv1.SecurityDefaults{NetworkPolicy: hermesv1.NetworkPolicyDefaults{Enabled: Ptr(false), AllowDNS: Ptr(false)}},
+			Networking: hermesv1.NetworkingDefaults{Service: hermesv1.ServiceDefaults{Type: corev1.ServiceTypeNodePort}},
+			Observability: hermesv1.ObservabilityDefaults{
+				Metrics:        hermesv1.MetricsSpec{Port: 9191, Secure: Ptr(true)},
+				ServiceMonitor: hermesv1.ServiceMonitorSpec{Enabled: Ptr(true)},
+				PrometheusRule: hermesv1.PrometheusRuleSpec{Enabled: Ptr(true)},
+				Logging:        hermesv1.LoggingSpec{Format: hermesv1.LogFormatJSON, Level: "error"},
+			},
+		},
+	}
+	builtIn := func(inst *hermesv1.HermesInstance) {
+		inst.Spec.Image.Repository, inst.Spec.Image.PullPolicy = "ghcr.io/stubbi/hermes-agent", "IfNotPresent"
+		inst.Spec.Storage.Persistence.Size = "1Gi"
+		inst.Spec.Security.NetworkPolicy.Enabled, inst.Spec.Security.NetworkPolicy.AllowDNS = Ptr(true), Ptr(true)
+		inst.Spec.Networking.Service.Type = corev1.ServiceTypeClusterIP
+		inst.Spec.Observability.Metrics.Port, inst.Spec.Observability.Metrics.Secure = 9090, Ptr(false)
+		inst.Spec.Observability.ServiceMonitor.Enabled = Ptr(false)
+		inst.Spec.Observability.PrometheusRule.Enabled = Ptr(false)
+		inst.Spec.Observability.Logging.Format = hermesv1.LogFormatText
+	}
+	for name, tc := range map[string]struct {
+		defaults []client.Object
+		instance func(*hermesv1.HermesInstance)
+		want     func(*hermesv1.HermesInstance)
+	}{
+		"no cluster defaults": {want: builtIn},
+		"cluster defaults": {
+			defaults: []client.Object{cluster},
+			want: func(inst *hermesv1.HermesInstance) {
+				inst.Spec.Image.Repository, inst.Spec.Image.PullPolicy = "mirror.example.com/hermes-agent", "Always"
+				inst.Spec.Storage.Persistence.Size = "10Gi"
+				inst.Spec.Security.NetworkPolicy.Enabled, inst.Spec.Security.NetworkPolicy.AllowDNS = Ptr(false), Ptr(false)
+				inst.Spec.Networking.Service.Type = corev1.ServiceTypeNodePort
+				inst.Spec.Observability.Metrics.Port, inst.Spec.Observability.Metrics.Secure = 9191, Ptr(true)
+				inst.Spec.Observability.ServiceMonitor.Enabled = Ptr(true)
+				inst.Spec.Observability.PrometheusRule.Enabled = Ptr(true)
+				inst.Spec.Observability.Logging.Format = hermesv1.LogFormatJSON
+			},
+		},
+		// What instances from before the upgrade have stored.
+		"explicit values that equal the built-in ones": {
+			defaults: []client.Object{cluster},
+			instance: builtIn,
+			want:     builtIn,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &HermesInstanceDefaulter{Client: fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(tc.defaults...).Build()}
+			got, want := partial(), partial()
+			if tc.instance != nil {
+				tc.instance(got)
+			}
+			tc.want(want)
+			assert.NoError(t, d.Default(context.Background(), got))
+			assert.Equal(t, want.Spec, got.Spec)
+		})
+	}
+}
+
+// An instance that is stored while the webhook is off has none of these values.
+// It must get the same objects.
+func TestBuiltInDefaults_AreWhatTheBuildersAssume(t *testing.T) {
+	t.Parallel()
+	stored := &hermesv1.HermesInstance{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"}}
+	stored.Spec.Image.Tag = "v1"
+	defaulted := stored.DeepCopy()
+	ApplyClusterDefaults(defaulted, builtInDefaults())
+	assert.NotEqual(t, stored.Spec, defaulted.Spec)
+
+	assert.Equal(t, resources.BuildStatefulSet(defaulted, nil), resources.BuildStatefulSet(stored, nil))
+	assert.Equal(t, resources.BuildPVC(defaulted), resources.BuildPVC(stored))
+	assert.Equal(t, resources.BuildService(defaulted), resources.BuildService(stored))
+	assert.Equal(t, resources.BuildNetworkPolicy(defaulted), resources.BuildNetworkPolicy(stored))
+	assert.Equal(t, resources.BuildServiceMonitor(defaulted), resources.BuildServiceMonitor(stored))
 }

@@ -420,7 +420,7 @@ func terminationGracePeriodSeconds(inst *hermesv1.HermesInstance) *int64 {
 func imageRef(inst *hermesv1.HermesInstance) string {
 	repo := inst.Spec.Image.Repository
 	if repo == "" {
-		repo = "ghcr.io/stubbi/hermes-agent"
+		repo = DefaultAgentRepository
 	}
 	if digest := inst.Spec.Image.Digest; digest != "" {
 		return fmt.Sprintf("%s@%s", repo, digest)

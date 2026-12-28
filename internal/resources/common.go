@@ -45,6 +45,13 @@ const (
 	MetricsPortName          = "metrics"
 )
 
+// What an instance gets when neither its spec nor HermesClusterDefaults says
+// otherwise.
+const (
+	DefaultAgentRepository = "ghcr.io/stubbi/hermes-agent"
+	DefaultVolumeSize      = "1Gi"
+)
+
 // SelectorLabels returns the immutable subset of LabelsForInstance suitable for
 // Selector fields on Service/Deployment/StatefulSet. Selectors are immutable
 // in k8s; the operator-managed-by label may evolve across versions, so we
