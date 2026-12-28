@@ -93,6 +93,8 @@ spec:
       - maxSkew: 1
         topologyKey: topology.kubernetes.io/zone
         whenUnsatisfiable: ScheduleAnyway
+    # Pair with S6_KILL_GRACETIME in spec.env, see docs/api-reference.md.
+    terminationGracePeriodSeconds: 120
   probes:
     livenessProbe:
       httpGet:
@@ -211,4 +213,8 @@ spec:
   env:
     - name: DEPLOY_ENV
       value: production
+    # Pairs with availability.terminationGracePeriodSeconds: how long s6-overlay
+    # waits for the gateway to stop, in milliseconds.
+    - name: S6_KILL_GRACETIME
+      value: "110000"
   suspended: false
