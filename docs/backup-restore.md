@@ -96,6 +96,8 @@ When `spec.backup.onDelete = true`, the operator adds the `hermes.agent/backup-o
 3. When the Job succeeds, the finalizer is removed via **`r.Patch`** (`client.MergeFrom`), not `r.Update`. This is critical: `r.Update` bumps `metadata.generation` and replaces the pod on the next reconcile. Lesson #437 from openclaw-operator.
 4. Kubernetes GC'es the CR + cascades to owned resources.
 
+Setting `spec.backup.onDelete` back to `false` removes the finalizer, also while the instance is already being deleted. No final backup is taken then.
+
 ### Bounded grace window
 
 A failing or stuck final backup must not make the instance **permanently undeletable** (#93). The operator blocks deletion for at most a grace window (`finalBackupDeadline`, **30 minutes** from `deletionTimestamp`); after that it gives up: it records `status.backup.lastFailureReason = FinalBackupDeadlineExceeded`, emits a `Warning FinalBackupAbandoned` event, and **releases the finalizer so deletion proceeds**. The final snapshot will not have been taken, so PVC data may be lost; the event makes this visible for post-mortems.
