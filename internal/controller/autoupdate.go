@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -63,8 +65,8 @@ func (a *AutoUpdateReconciler) Reconcile(ctx context.Context, inst *hermesv1.Her
 	if inst.Status.AutoUpdate.TargetTag != "" {
 		return a.driveRollout(ctx, inst)
 	}
-	if err := a.removeFailedPod(ctx, inst); err != nil {
-		return ctrl.Result{}, fmt.Errorf("remove failed pod: %w", err)
+	if err := a.removeFailedPods(ctx, inst); err != nil {
+		return ctrl.Result{}, fmt.Errorf("remove failed pods: %w", err)
 	}
 
 	interval, err := parsePollInterval(inst.Spec.AutoUpdate.PollInterval)
@@ -334,35 +336,41 @@ func rolledBackReason(failedTag string) string {
 	return "RolledBackFrom_" + strings.NewReplacer(".", "_", "-", "_").Replace(failedTag)
 }
 
-// removeFailedPod deletes the pod that still runs the tag of the last failed
+// removeFailedPods deletes every pod that still runs the tag of the last failed
 // rollout. Going back to the previous tag in the StatefulSet is not enough: it
-// waits for the broken pod to become ready before it replaces it
-// (https://github.com/kubernetes/kubernetes/issues/67250).
-func (a *AutoUpdateReconciler) removeFailedPod(ctx context.Context, inst *hermesv1.HermesInstance) error {
+// waits for a broken pod to become ready before it replaces it
+// (https://github.com/kubernetes/kubernetes/issues/67250). A rolling update
+// starts at the highest ordinal, so the broken pod is not always the first one.
+func (a *AutoUpdateReconciler) removeFailedPods(ctx context.Context, inst *hermesv1.HermesInstance) error {
 	failed := inst.Status.AutoUpdate.LastFailedTag
 	if failed == "" {
 		return nil
 	}
-	name := resources.StatefulSetName(inst)
 	sts := &appsv1.StatefulSet{}
-	if err := a.Get(ctx, types.NamespacedName{Name: name, Namespace: inst.Namespace}, sts); err != nil {
+	if err := a.Get(ctx, types.NamespacedName{Name: resources.StatefulSetName(inst), Namespace: inst.Namespace}, sts); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if sts.Status.ObservedGeneration < sts.Generation || runsTag(sts.Spec.Template.Spec, failed) {
 		return nil
 	}
-	pod := &corev1.Pod{}
-	if err := a.Get(ctx, types.NamespacedName{Name: name + "-0", Namespace: inst.Namespace}, pod); err != nil {
-		return client.IgnoreNotFound(err)
+	pods := &corev1.PodList{}
+	if err := a.List(ctx, pods, client.InNamespace(inst.Namespace), client.MatchingLabels(resources.SelectorLabels(inst))); err != nil {
+		return err
 	}
-	if !pod.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(pod, sts) || !runsTag(pod.Spec, failed) {
-		return nil
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !pod.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(pod, sts) || !runsTag(pod.Spec, failed) {
+			continue
+		}
+		if err := a.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		a.Recorder.Eventf(inst, corev1.EventTypeNormal, "AutoUpdateFailedPodDeleted",
+			"deleted pod %s, which still ran the failed tag %s", pod.Name, failed)
 	}
-	if err := a.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	a.Recorder.Eventf(inst, corev1.EventTypeNormal, "AutoUpdateFailedPodDeleted",
-		"deleted pod %s, which still ran the failed tag %s", pod.Name, failed)
 	return nil
 }
 
@@ -376,16 +384,18 @@ func runsTag(spec corev1.PodSpec, tag string) bool {
 	return false
 }
 
-// countProbeFailures counts Unhealthy / FailedMount events on the instance's pod within the rollout window.
+// countProbeFailures counts Unhealthy / FailedMount events within the rollout
+// window and returns the number for the worst replica. The replicas are not added
+// up: several slow starts are not a failed rollout.
 func (a *AutoUpdateReconciler) countProbeFailures(ctx context.Context, inst *hermesv1.HermesInstance) (int32, error) {
 	list := &corev1.EventList{}
 	if err := a.List(ctx, list, client.InNamespace(inst.Namespace)); err != nil {
 		return 0, err
 	}
-	podName := resources.StatefulSetName(inst) + "-0"
-	var count int32
+	perPod := map[string]int32{}
+	var worst int32
 	for _, e := range list.Items {
-		if e.InvolvedObject.Name != podName || e.InvolvedObject.Kind != "Pod" {
+		if e.InvolvedObject.Kind != "Pod" || !isReplicaName(e.InvolvedObject.Name, resources.StatefulSetName(inst)) {
 			continue
 		}
 		if e.Reason != "Unhealthy" && e.Reason != "FailedMount" {
@@ -397,9 +407,20 @@ func (a *AutoUpdateReconciler) countProbeFailures(ctx context.Context, inst *her
 				continue
 			}
 		}
-		count++
+		perPod[e.InvolvedObject.Name]++
+		worst = max(worst, perPod[e.InvolvedObject.Name])
 	}
-	return count, nil
+	return worst, nil
+}
+
+// isReplicaName reports whether podName is <statefulSet>-<ordinal>.
+func isReplicaName(podName, statefulSet string) bool {
+	ordinal, found := strings.CutPrefix(podName, statefulSet+"-")
+	if !found {
+		return false
+	}
+	_, err := strconv.ParseUint(ordinal, 10, 31)
+	return err == nil
 }
 
 func parsePollInterval(s string) (time.Duration, error) {

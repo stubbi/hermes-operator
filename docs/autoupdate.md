@@ -52,7 +52,7 @@ poll → list tags → HighestMatching(channel) → compare to currentRunningTag
               ├─ StatefulSet has observed T and every replica is updated and ready → success: lastSuccessTag=T, condition=Confirmed
               └─ ProbeFailures >= threshold OR past deadline → rollback:
                     ├─ StatefulSet goes back to the tag that ran before
-                    ├─ the pod that still runs T is deleted (a StatefulSet does not replace a pod that never became ready)
+                    ├─ every pod that still runs T is deleted (a StatefulSet does not replace a pod that never became ready)
                     ├─ status.autoUpdate.lastFailedTag = T
                     └─ ConditionAutoUpdateRolledBack=True, reason=RolledBackFrom_T
 ```
