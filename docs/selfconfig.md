@@ -220,4 +220,4 @@ Use with care: force-ownership removes the conflicting manager's claim on that p
 - Skills appended via SSA use the list-map key `source`: Flux's own `spec.skills` entries use the same list but different source values, so they coexist as separate list items.
 - The controller never touches `spec.image`, `spec.storage`, `spec.gateways`, or any other field not listed in the SelfConfig spec.
 
-For the envtest proof of this coexistence, see `internal/controller/hermesselfconfig_ssa_test.go`. The full conformance suite (real kind cluster, multiple concurrent writers, Kubernetes 1.28-1.32) lands in Plan 6: see `test/conformance/gitops_coexistence_test.go`.
+For the envtest proof of this coexistence, see `internal/controller/hermesselfconfig_ssa_test.go`. The same on a kind cluster, over repeated syncs: `test/conformance/gitops_test.go`.

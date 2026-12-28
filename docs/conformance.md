@@ -44,40 +44,51 @@ Reconcile Guard.
 
 ### Upgrade-path matrix (`upgrade_test.go`)
 
-For every prior release tag from `v1.0.0` onward, install vN → create
-`HermesInstance` + `HermesSelfConfig` + `HermesClusterDefaults` → wait Ready
-→ upgrade operator to HEAD → assert no managed resource changed.
+`make conformance-upgrade` builds the newest release before HEAD from its tag,
+installs it with the chart of that tag, and creates a `HermesInstance` and a
+`HermesSelfConfig`. When the instance is Ready it writes a file to the data
+volume and upgrades the operator to HEAD. Then it asserts that:
 
-A `switch tag` block in the test lets a release deliberately *allow* a
-specific upgrade-time mutation; the CHANGELOG entry for that release must
-reference the allow-list addition. For v1.0 the matrix is empty; it
-populates from v1.1 onward.
+- the new operator applies a change to the instance, and it is Ready again;
+- the volume claim is the same one and the file is still there;
+- the variable from the self-config request is still set.
+
+The log says whether the upgrade alone restarted the agent. Set
+`CONFORMANCE_UPGRADE_FROM=vX.Y.Z` to start from an older release.
 
 ### GitOps coexistence (`gitops_test.go`)
 
-Two concurrent SSA writers: a FluxCD-style manager and the operator's
-`hermes.agent/selfconfig` field-manager: race against the same
-`HermesInstance` for 200 iterations (each ~100ms apart, simulating 10
-minutes of load). The test asserts at most one ownership flip on the
-contended path (the initial settle), then both managers' fields coexist in
-the final spec. >1 flip indicates SSA isolation is broken.
+Two field managers write to one `HermesInstance`: a FluxCD-style server-side
+apply that forces conflicts, and `HermesSelfConfig` requests. In 10 rounds a
+request changes its variable and the same manifest is synced 5 times. Both
+values must stay, and a sync without a change must not raise
+`metadata.generation`. A later change from Git must arrive in the StatefulSet,
+and a request for a variable that Git owns must end in `Denied`.
 
 ### Failure injection (`failure_injection_test.go`)
 
-Four reconcile paths, each killed mid-flight via `kubectl delete pod
---force --grace-period=0`:
+The operator process gets `SIGKILL` on the kind node while it works through a
+batch of 60 instances: once while they are created and three times while they
+are changed. After every restart all of them must reach the new state. An agent
+that runs the whole time must keep its pod, and its managed resources must not
+change. The test fails if no kill interrupted the creation or none interrupted a
+change.
 
-1. Instance create: assert Ready within 3 minutes after restart.
-2. Instance update (patched resources): assert StatefulSet reflects the patch.
-3. SelfConfig apply: assert phase=Applied + spec change visible.
-4. Backup-on-delete finalizer: assert instance fully deleted.
+Not covered yet: self-config requests, and the backup-on-delete finalizer, which
+needs an S3 server in the cluster.
+
+### A category without specs fails
+
+The make targets set `CONFORMANCE_REQUIRED`. With it, a run that executes no spec
+fails: a focus that matches nothing, a missing cluster, or specs that all skip
+themselves.
 
 ## Running locally
 
 ```bash
 make conformance-kind-up
 make conformance-install IMG=hermes-operator:dev
-make conformance              # all categories
+make conformance              # all categories except the upgrade
 make conformance-negative     # one category
 make conformance-idempotency
 make conformance-upgrade
@@ -102,7 +113,7 @@ make conformance-kind-down
 | New optional sub-spec → exercise in idempotency  | new row in `idempotencyCorpus` |
 | New CR kind                                      | scaffold a `*_test.go` like `negative_test.go` |
 | New finalizer / reconcile path                   | new `It("...")` in `failure_injection_test.go` |
-| Deliberate breaking change in a release          | `switch tag` arm in `upgrade_test.go` + CHANGELOG note |
+| Deliberate breaking change in a release          | the assertion in `upgrade_test.go` + CHANGELOG note |
 
 ## What this suite does NOT cover
 

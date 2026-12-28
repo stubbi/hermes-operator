@@ -64,44 +64,61 @@ jobs:
   upgrade:
     name: Upgrade path matrix
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # the previous release is built from its tag
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: hermes-conformance
+          config: hack/kind-config.yaml
+      - name: Export KUBECONFIG to environment
+        run: echo "KUBECONFIG=$HOME/.kube/config" >> "$GITHUB_ENV"
       - uses: azure/setup-helm@v5
-      - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: make conformance-upgrade
+      - name: Install cert-manager
+        run: bash hack/install-cert-manager.sh
+      - run: make conformance-upgrade IMG=hermes-operator:dev
 
-  # The GitOps-coexistence and failure-injection suites are not implemented yet
-  # (gitops_coexistence_test.go is a t.Skip placeholder and there is no
-  # failure_injection_test.go), so `make conformance-gitops` / `-failure` match
-  # zero Ginkgo specs. Standing up a kind cluster + cert-manager + an operator
-  # image build for them runs nothing and, worse, the extra parallel kind
-  # clusters starve the runner so cert-manager's `--wait` blows past its timeout
-  # in the jobs that DO run specs (negative). So until those suites land, run
-  # the targets without a cluster: the focus matches nothing and BeforeSuite
-  # skips cleanly. Restore the kind/cert-manager/install steps (mirroring the
-  # negative job) when the specs are written.
   gitops:
     name: GitOps coexistence
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: hermes-conformance
+          config: hack/kind-config.yaml
+      - name: Export KUBECONFIG to environment
+        run: echo "KUBECONFIG=$HOME/.kube/config" >> "$GITHUB_ENV"
+      - uses: azure/setup-helm@v5
+      - name: Install cert-manager
+        run: bash hack/install-cert-manager.sh
+      - run: make conformance-install IMG=hermes-operator:dev
       - run: make conformance-gitops
 
   failure-injection:
     name: Failure injection
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: hermes-conformance
+          config: hack/kind-config.yaml
+      - name: Export KUBECONFIG to environment
+        run: echo "KUBECONFIG=$HOME/.kube/config" >> "$GITHUB_ENV"
+      - uses: azure/setup-helm@v5
+      - name: Install cert-manager
+        run: bash hack/install-cert-manager.sh
+      - run: make conformance-install IMG=hermes-operator:dev
       - run: make conformance-failure
 
   # PR runs are advisory; nightly/release-tag runs gate releases.

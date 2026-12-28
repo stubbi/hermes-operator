@@ -357,29 +357,42 @@ conformance-install: docker-build ## Install operator + CRDs onto the conformanc
 	    exit 1; \
 	  }
 
+# CONFORMANCE_REQUIRED fails a run that executes no spec: an empty focus, no
+# cluster, or only skipped specs.
+CONFORMANCE_TEST = cd test/conformance && CONFORMANCE_REQUIRED=1 CONFORMANCE_KIND_NODE=$(CONFORMANCE_KIND_CLUSTER)-control-plane go test -v -ginkgo.v
+
 .PHONY: conformance
-conformance: ## Run the full conformance suite. Requires KUBECONFIG to a cluster with operator installed.
-	cd test/conformance && go test -v -timeout 60m -ginkgo.v ./...
+conformance: ## Run the conformance suite except the upgrade. Requires KUBECONFIG to a kind cluster with the operator installed.
+	$(CONFORMANCE_TEST) -timeout 60m ./...
 
 .PHONY: conformance-negative
 conformance-negative:
-	cd test/conformance && go test -v -timeout 10m -ginkgo.v -ginkgo.focus="webhook deny paths" ./...
+	$(CONFORMANCE_TEST) -timeout 10m -ginkgo.focus="webhook deny paths" ./...
 
 .PHONY: conformance-idempotency
 conformance-idempotency:
-	cd test/conformance && go test -v -timeout 55m -ginkgo.v -ginkgo.focus="idempotency" ./...
+	$(CONFORMANCE_TEST) -timeout 55m -ginkgo.focus="idempotency" ./...
+
+# The newest release tag before HEAD.
+CONFORMANCE_UPGRADE_FROM ?= $(shell git describe --tags --abbrev=0 --match 'v*' HEAD^)
 
 .PHONY: conformance-upgrade
-conformance-upgrade:
-	cd test/conformance && go test -v -timeout 60m -ginkgo.v -ginkgo.focus="upgrade-path matrix" ./...
+conformance-upgrade: docker-build ## Install the previous release on the conformance cluster and upgrade it to IMG.
+	@test -n "$(CONFORMANCE_UPGRADE_FROM)" || { echo "no release tag before HEAD: fetch the tags"; exit 1; }
+	git archive $(CONFORMANCE_UPGRADE_FROM) | docker build -t hermes-operator:$(CONFORMANCE_UPGRADE_FROM) -
+	kind load docker-image $(IMG) hermes-operator:$(CONFORMANCE_UPGRADE_FROM) --name $(CONFORMANCE_KIND_CLUSTER)
+	rm -rf bin/upgrade-from && mkdir -p bin/upgrade-from
+	git archive $(CONFORMANCE_UPGRADE_FROM) charts/hermes-operator | tar -x -C bin/upgrade-from
+	export CONFORMANCE_UPGRADE_FROM=$(CONFORMANCE_UPGRADE_FROM) CONFORMANCE_IMG=$(IMG); \
+	$(CONFORMANCE_TEST) -timeout 30m -ginkgo.focus="upgrade-path matrix" ./...
 
 .PHONY: conformance-gitops
 conformance-gitops:
-	cd test/conformance && go test -v -timeout 20m -ginkgo.v -ginkgo.focus="GitOps coexistence" ./...
+	$(CONFORMANCE_TEST) -timeout 20m -ginkgo.focus="GitOps coexistence" ./...
 
 .PHONY: conformance-failure
 conformance-failure:
-	cd test/conformance && go test -v -timeout 20m -ginkgo.v -ginkgo.focus="failure injection" ./...
+	$(CONFORMANCE_TEST) -timeout 20m -ginkgo.focus="failure injection" ./...
 
 .PHONY: sync-bundle-crds
 sync-bundle-crds: manifests ## Sync CRDs from config/crd/bases/ into the OLM bundle.
