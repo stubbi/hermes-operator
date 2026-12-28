@@ -453,7 +453,7 @@ var _ = Describe("HermesInstance reconciler: gateways", func() {
 			}
 			g.Expect(byName).To(HaveKey("TELEGRAM_BOT_TOKEN"))
 			g.Expect(byName["TELEGRAM_BOT_TOKEN"].ValueFrom).NotTo(BeNil())
-			g.Expect(byName["TELEGRAM_ALLOWED_USER_IDS"].Value).To(Equal("42"))
+			g.Expect(byName["TELEGRAM_ALLOWED_USERS"].Value).To(Equal("42"))
 		}, "30s", "250ms").Should(Succeed())
 
 		Eventually(func(g Gomega) {
