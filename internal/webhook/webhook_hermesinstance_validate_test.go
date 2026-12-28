@@ -531,3 +531,28 @@ func TestValidateMigrationSourceExactlyOne(t *testing.T) {
 	}
 	assert.Empty(t, validateMigrationSourceExactlyOne(one))
 }
+
+func TestValidator_WarnsAboutWorkspacePathsThatAreNotSeeded(t *testing.T) {
+	t.Parallel()
+	inst := &hermesv1.HermesInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"},
+		Spec: hermesv1.HermesInstanceSpec{
+			Image:   hermesv1.ImageSpec{Repository: "x"},
+			Storage: hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "1Gi"}},
+			Workspace: hermesv1.WorkspaceSpec{
+				InitialFiles: []hermesv1.WorkspaceFile{
+					{Path: "notes/fine.md"}, {Path: "a/../../x"}, {Path: "pkg/__init__.py"}, {Path: strings.Repeat("long/", 200) + ".."},
+				},
+				InitialDirs: []string{"fine/", "../x"},
+			},
+		},
+	}
+	v := &HermesInstanceValidator{}
+	warns, err := v.ValidateCreate(t.Context(), inst)
+	assert.NoError(t, err, "stored instances can have such paths, they must stay editable")
+	assert.Len(t, warns, 4)
+	for i, want := range []string{"\"a/../../x\"", "\"pkg/__init__.py\"", "\"long/long/", "initialDirs: \"../x\""} {
+		assert.Contains(t, warns[i], want)
+		assert.Less(t, len(warns[i]), 256, "the API server cuts longer warnings")
+	}
+}

@@ -109,7 +109,9 @@ spec:
         Initial seed from SelfConfig.
 ```
 
-Nested paths (containing `/`) are encoded as `__`-separated ConfigMap keys internally and decoded back to filesystem paths by the runtime-init container.
+Paths are relative to `~/.hermes`. The file is added at the next start of the agent when it does not exist yet; the request itself does not restart the pod. Files of earlier requests stay in the workspace ConfigMap. See [`spec.workspace`](api-reference.md#specworkspace) for the rules.
+
+Nested paths (containing `/`) are encoded as `__`-separated ConfigMap keys internally and decoded back to filesystem paths by the `init-workspace` init container. A path outside `~/.hermes`, or one that contains `__` itself, is `Denied`.
 
 ### Write a Honcho profile snapshot
 

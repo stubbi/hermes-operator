@@ -40,7 +40,7 @@ type HermesInstanceSpec struct {
 	// +optional
 	Config ConfigSpec `json:"config,omitempty"`
 
-	// Workspace seeds initial files and directories into ~/.hermes on first start.
+	// Workspace seeds files and directories into ~/.hermes.
 	// +optional
 	Workspace WorkspaceSpec `json:"workspace,omitempty"`
 
@@ -265,16 +265,18 @@ type RawConfig struct {
 	runtime.RawExtension `json:",inline"`
 }
 
-// WorkspaceSpec seeds initial files and directories into ~/.hermes on first
-// start. Path values support arbitrary nested directories ("a/b/c.md" is fine);
-// the workspace ConfigMap encodes nested paths using "__" as the separator so a
-// single-level ConfigMap data map can express them: Plan 3's runtime-init
-// container decodes the keys back to filesystem paths before invoking the agent.
+// WorkspaceSpec seeds files and directories into ~/.hermes. An init container
+// adds what is missing at every start and never changes what is already there.
+// Path values support arbitrary nested directories ("a/b/c.md" is fine); the
+// workspace ConfigMap encodes nested paths using "__" as the separator so a
+// single-level ConfigMap data map can express them, and the init container
+// decodes the keys back to filesystem paths.
 //
 // Lesson from openclaw #482: do not constrain Path to a single segment; that
 // caused users to flatten their notes into hash-separated filenames.
 type WorkspaceSpec struct {
-	// InitialFiles is the list of files to seed.
+	// InitialFiles is the list of files to seed. A file that already exists on
+	// the volume is kept, also when its content differs.
 	// SSA list-map key is "path" so HermesSelfConfig (Plan 4) can patch entries
 	// in place without replacing the whole slice.
 	// +listType=map
@@ -282,13 +284,13 @@ type WorkspaceSpec struct {
 	// +optional
 	InitialFiles []WorkspaceFile `json:"initialFiles,omitempty"`
 
-	// InitialDirs is the list of directories to mkdir -p on first start.
+	// InitialDirs is the list of directories to create if they are missing.
 	// +listType=set
 	// +optional
 	InitialDirs []string `json:"initialDirs,omitempty"`
 
-	// ConfigMapRef references a user-owned ConfigMap whose entries are merged
-	// onto InitialFiles (operator-managed entries win on conflict).
+	// ConfigMapRef references a user-owned ConfigMap in the same namespace whose
+	// data is seeded too. "__" in a key stands for "/". InitialFiles win on conflict.
 	// +optional
 	ConfigMapRef *corev1.LocalObjectReference `json:"configMapRef,omitempty"`
 
@@ -299,9 +301,10 @@ type WorkspaceSpec struct {
 }
 
 // WorkspaceFile is a single seeded file. Nested paths are allowed; the workspace
-// ConfigMap encodes them with "__" separators (decoded by runtime-init).
+// ConfigMap encodes them with "__" separators.
 type WorkspaceFile struct {
 	// Path is the relative path under ~/.hermes (e.g. "notes/finance/2026.md").
+	// It must not contain "..", and not "__" either, which stands for "/".
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	// +kubebuilder:validation:Pattern=`^[^/].*[^/]$|^[^/]$`

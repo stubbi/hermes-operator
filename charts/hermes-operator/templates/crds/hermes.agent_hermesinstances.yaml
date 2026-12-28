@@ -9197,8 +9197,7 @@ spec:
                     type: object
                 type: object
               workspace:
-                description: Workspace seeds initial files and directories into ~/.hermes
-                  on first start.
+                description: Workspace seeds files and directories into ~/.hermes.
                 properties:
                   bootstrap:
                     description: |-
@@ -9213,8 +9212,8 @@ spec:
                     type: object
                   configMapRef:
                     description: |-
-                      ConfigMapRef references a user-owned ConfigMap whose entries are merged
-                      onto InitialFiles (operator-managed entries win on conflict).
+                      ConfigMapRef references a user-owned ConfigMap in the same namespace whose
+                      data is seeded too. "__" in a key stands for "/". InitialFiles win on conflict.
                     properties:
                       name:
                         default: ""
@@ -9228,21 +9227,22 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                   initialDirs:
-                    description: InitialDirs is the list of directories to mkdir -p
-                      on first start.
+                    description: InitialDirs is the list of directories to create
+                      if they are missing.
                     items:
                       type: string
                     type: array
                     x-kubernetes-list-type: set
                   initialFiles:
                     description: |-
-                      InitialFiles is the list of files to seed.
+                      InitialFiles is the list of files to seed. A file that already exists on
+                      the volume is kept, also when its content differs.
                       SSA list-map key is "path" so HermesSelfConfig (Plan 4) can patch entries
                       in place without replacing the whole slice.
                     items:
                       description: |-
                         WorkspaceFile is a single seeded file. Nested paths are allowed; the workspace
-                        ConfigMap encodes them with "__" separators (decoded by runtime-init).
+                        ConfigMap encodes them with "__" separators.
                       properties:
                         content:
                           description: |-
@@ -9251,8 +9251,9 @@ spec:
                           maxLength: 1048576
                           type: string
                         path:
-                          description: Path is the relative path under ~/.hermes (e.g.
-                            "notes/finance/2026.md").
+                          description: |-
+                            Path is the relative path under ~/.hermes (e.g. "notes/finance/2026.md").
+                            It must not contain "..", and not "__" either, which stands for "/".
                           maxLength: 4096
                           minLength: 1
                           pattern: ^[^/].*[^/]$|^[^/]$

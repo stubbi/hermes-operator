@@ -34,7 +34,9 @@ the PVC) is **gone**. Only mutable state lives on the volume.
 
 Persistent state lives at **`/opt/data`**, the PVC mount, and `HERMES_HOME` is
 set to `/opt/data`. (The previous runtime used `/home/hermes/.hermes`.) The
-rendered `config.yaml` is mounted read-only at `/opt/data/config.yaml`.
+rendered `config.yaml` is mounted read-only at `/opt/data/config.yaml`. Files from
+[`spec.workspace`](api-reference.md#specworkspace) are added to it by the
+`init-workspace` init container before the agent starts.
 
 ## Security posture and the SCC tradeoff
 

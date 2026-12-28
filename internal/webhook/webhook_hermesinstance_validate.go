@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
+	"github.com/paperclipinc/hermes-operator/internal/resources"
 )
 
 // HermesInstanceValidator enforces design §7.3 rules.
@@ -258,6 +259,19 @@ func validateCommon(inst *hermesv1.HermesInstance) (admission.Warnings, error) {
 
 	if inst.Spec.Config.Raw != nil && inst.Spec.Config.ConfigMapRef != nil && inst.Spec.Config.MergeMode == "" {
 		warns = append(warns, "spec.config.raw and spec.config.configMapRef are both set without spec.config.mergeMode; defaults to 'replace' (Raw wins)")
+	}
+
+	// A warning and not an error: the operator used to accept such a path and seed
+	// nothing, and an error would block every later update of that instance.
+	for _, f := range inst.Spec.Workspace.InitialFiles {
+		if err := resources.CheckWorkspacePath(f.Path); err != nil {
+			warns = append(warns, fmt.Sprintf("spec.workspace.initialFiles: %v; this file is not seeded", err))
+		}
+	}
+	for _, dir := range inst.Spec.Workspace.InitialDirs {
+		if err := resources.CheckWorkspaceDir(dir); err != nil {
+			warns = append(warns, fmt.Sprintf("spec.workspace.initialDirs: %v; this directory is not created", err))
+		}
 	}
 
 	// Deprecated (v0.1.19): spec.runtime is ignored — the agent image is the

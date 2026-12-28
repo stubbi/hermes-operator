@@ -420,7 +420,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `image` _[ImageSpec](#imagespec)_ | Image selects the hermes-agent container image. |  | Optional: \{\} <br /> |
 | `config` _[ConfigSpec](#configspec)_ | Config is the YAML content of ~/.hermes/config.yaml, supplied inline,<br />from a referenced ConfigMap, or merged from both. |  | Optional: \{\} <br /> |
-| `workspace` _[WorkspaceSpec](#workspacespec)_ | Workspace seeds initial files and directories into ~/.hermes on first start. |  | Optional: \{\} <br /> |
+| `workspace` _[WorkspaceSpec](#workspacespec)_ | Workspace seeds files and directories into ~/.hermes. |  | Optional: \{\} <br /> |
 | `resources` _[ResourcesSpec](#resourcesspec)_ | Resources sets the agent container's CPU/memory requests + limits. |  | Optional: \{\} <br /> |
 | `security` _[SecuritySpec](#securityspec)_ | Security configures pod/container security contexts, RBAC, NetworkPolicy,<br />and the optional cluster CA bundle injection. |  | Optional: \{\} <br /> |
 | `storage` _[StorageSpec](#storagespec)_ | Storage controls the PVC backing ~/.hermes for this instance. |  | Optional: \{\} <br /> |
@@ -487,7 +487,7 @@ _Appears in:_
 | `addSkills` _[SelfConfigSkill](#selfconfigskill) array_ | AddSkills appends skills to the parent's .spec.skills. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
 | `patchConfig` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#json-v1-apiextensions-k8s-io)_ | PatchConfig is a JSON merge patch (RFC 7396) applied to the agent's<br />runtime config at ~/.hermes/config.yaml. |  | Optional: \{\} <br /> |
 | `addEnvVars` _[SelfConfigEnvVar](#selfconfigenvvar) array_ | AddEnvVars appends environment variables to the parent's .spec.env. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
-| `addWorkspaceFiles` _[SelfConfigWorkspaceFile](#selfconfigworkspacefile) array_ | AddWorkspaceFiles writes files into the workspace ConfigMap. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
+| `addWorkspaceFiles` _[SelfConfigWorkspaceFile](#selfconfigworkspacefile) array_ | AddWorkspaceFiles writes files into the workspace ConfigMap. A file that is<br />missing in ~/.hermes is added there at the next start of the agent. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
 | `addProfileSnapshot` _[SelfConfigProfileSnapshot](#selfconfigprofilesnapshot)_ | AddProfileSnapshot writes an opaque Honcho profile snapshot via a one-shot Job. |  | Optional: \{\} <br /> |
 
 
@@ -1346,7 +1346,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `path` _string_ | Path is the relative path under ~/.hermes/workspace/. |  | MaxLength: 512 <br />MinLength: 1 <br />Pattern: `^[A-Za-z0-9._/-]+$` <br /> |
+| `path` _string_ | Path is the relative path under ~/.hermes. It must not contain "..", and<br />not "__" either, which stands for "/". |  | MaxLength: 512 <br />MinLength: 1 <br />Pattern: `^[A-Za-z0-9._/-]+$` <br /> |
 | `content` _string_ | Content is the literal file body. |  | Optional: \{\} <br /> |
 | `contentFrom` _[SelfConfigKeySelector](#selfconfigkeyselector)_ | ContentFrom reads the file body from a Secret key. |  | Optional: \{\} <br /> |
 
@@ -1651,7 +1651,7 @@ _Appears in:_
 
 
 WorkspaceFile is a single seeded file. Nested paths are allowed; the workspace
-ConfigMap encodes them with "__" separators (decoded by runtime-init).
+ConfigMap encodes them with "__" separators.
 
 
 
@@ -1660,7 +1660,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `path` _string_ | Path is the relative path under ~/.hermes (e.g. "notes/finance/2026.md"). |  | MaxLength: 4096 <br />MinLength: 1 <br />Pattern: `^[^/].*[^/]$\|^[^/]$` <br /> |
+| `path` _string_ | Path is the relative path under ~/.hermes (e.g. "notes/finance/2026.md").<br />It must not contain "..", and not "__" either, which stands for "/". |  | MaxLength: 4096 <br />MinLength: 1 <br />Pattern: `^[^/].*[^/]$\|^[^/]$` <br /> |
 | `content` _string_ | Content is the UTF-8 body. Binary content must be base64-encoded by the<br />caller and decoded by the bootstrap step (out of scope of v1 schema). |  | MaxLength: 1048576 <br /> |
 
 
@@ -1668,11 +1668,12 @@ _Appears in:_
 
 
 
-WorkspaceSpec seeds initial files and directories into ~/.hermes on first
-start. Path values support arbitrary nested directories ("a/b/c.md" is fine);
-the workspace ConfigMap encodes nested paths using "__" as the separator so a
-single-level ConfigMap data map can express them: Plan 3's runtime-init
-container decodes the keys back to filesystem paths before invoking the agent.
+WorkspaceSpec seeds files and directories into ~/.hermes. An init container
+adds what is missing at every start and never changes what is already there.
+Path values support arbitrary nested directories ("a/b/c.md" is fine); the
+workspace ConfigMap encodes nested paths using "__" as the separator so a
+single-level ConfigMap data map can express them, and the init container
+decodes the keys back to filesystem paths.
 
 Lesson from openclaw #482: do not constrain Path to a single segment; that
 caused users to flatten their notes into hash-separated filenames.
@@ -1684,9 +1685,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `initialFiles` _[WorkspaceFile](#workspacefile) array_ | InitialFiles is the list of files to seed.<br />SSA list-map key is "path" so HermesSelfConfig (Plan 4) can patch entries<br />in place without replacing the whole slice. |  | Optional: \{\} <br /> |
-| `initialDirs` _string array_ | InitialDirs is the list of directories to mkdir -p on first start. |  | Optional: \{\} <br /> |
-| `configMapRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#localobjectreference-v1-core)_ | ConfigMapRef references a user-owned ConfigMap whose entries are merged<br />onto InitialFiles (operator-managed entries win on conflict). |  | Optional: \{\} <br /> |
+| `initialFiles` _[WorkspaceFile](#workspacefile) array_ | InitialFiles is the list of files to seed. A file that already exists on<br />the volume is kept, also when its content differs.<br />SSA list-map key is "path" so HermesSelfConfig (Plan 4) can patch entries<br />in place without replacing the whole slice. |  | Optional: \{\} <br /> |
+| `initialDirs` _string array_ | InitialDirs is the list of directories to create if they are missing. |  | Optional: \{\} <br /> |
+| `configMapRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#localobjectreference-v1-core)_ | ConfigMapRef references a user-owned ConfigMap in the same namespace whose<br />data is seeded too. "__" in a key stands for "/". InitialFiles win on conflict. |  | Optional: \{\} <br /> |
 | `bootstrap` _[WorkspaceBootstrap](#workspacebootstrap)_ | Bootstrap controls the optional one-shot bootstrap script that hermes-agent<br />runs on first start (e.g. `hermes onboard`). Default disabled. |  | Optional: \{\} <br /> |
 
 
