@@ -26,7 +26,9 @@ func BuildGatewayEnvFrom(inst *hermesv1.HermesInstance) []corev1.EnvFromSource {
 	return out
 }
 
-// BuildGatewayEnv returns explicit per-gateway env vars.
+// BuildGatewayEnv returns explicit per-gateway env vars. The names are the ones
+// hermes-agent reads (gateway/config.py and gateway/authz_mixin.py upstream): a
+// name it does not know is ignored without any log line.
 func BuildGatewayEnv(inst *hermesv1.HermesInstance) []corev1.EnvVar {
 	var out []corev1.EnvVar
 	g := inst.Spec.Gateways
@@ -37,7 +39,7 @@ func BuildGatewayEnv(inst *hermesv1.HermesInstance) []corev1.EnvVar {
 		}
 		if len(g.Telegram.AllowedUserIDs) > 0 {
 			out = append(out, corev1.EnvVar{
-				Name:  "TELEGRAM_ALLOWED_USER_IDS",
+				Name:  "TELEGRAM_ALLOWED_USERS",
 				Value: joinInt64s(g.Telegram.AllowedUserIDs, ","),
 			})
 		}
@@ -75,7 +77,7 @@ func BuildGatewayEnv(inst *hermesv1.HermesInstance) []corev1.EnvVar {
 
 	if BoolValue(g.Signal.Enabled) {
 		if ref := g.Signal.PhoneNumberSecretRef; ref != nil {
-			out = append(out, secretEnv("SIGNAL_PHONE_NUMBER", ref))
+			out = append(out, secretEnv("SIGNAL_ACCOUNT", ref))
 		}
 		if ref := g.Signal.AuthTokenSecretRef; ref != nil {
 			out = append(out, secretEnv("SIGNAL_AUTH_TOKEN", ref))

@@ -5,7 +5,7 @@ metadata:
 spec:
   image:
     repository: ghcr.io/stubbi/hermes-agent
-    tag: "v2026.5.29.2"
+    tag: "v0.16.0"
   storage:
     persistence:
       enabled: true
@@ -13,33 +13,39 @@ spec:
   gateways:
     telegram:
       enabled: true
-      secretRef:
+      botTokenSecretRef:
         name: hermes-telegram
-        tokenKey: token
+        key: token
     discord:
       enabled: true
-      secretRef:
+      botTokenSecretRef:
         name: hermes-discord
-        tokenKey: token
+        key: token
     slack:
       enabled: true
-      secretRef:
+      botTokenSecretRef:
         name: hermes-slack
-        botTokenKey: botToken
-        signingSecretKey: signingSecret
-      ingress:
-        enabled: true
-        host: hermes-slack.example.com
-        # Slack's events webhook requires a public HTTPS endpoint.
-        # Bring your own ingress controller + TLS.
+        key: botToken
+      # Slack connects in Socket Mode, so it needs an app-level token and no
+      # public webhook endpoint.
+      appTokenSecretRef:
+        name: hermes-slack
+        key: appToken
     whatsapp:
       enabled: true
-      secretRef:
+      # Every key of this Secret reaches the agent as WHATSAPP_<key>.
+      providerSecretRef:
         name: hermes-whatsapp
-        accessTokenKey: accessToken
-        phoneNumberIDKey: phoneNumberID
+        key: CLOUD_ACCESS_TOKEN
     signal:
       enabled: true
-      secretRef:
+      phoneNumberSecretRef:
         name: hermes-signal
-        registrationKeyKey: registrationKey
+        key: phoneNumber
+      authTokenSecretRef:
+        name: hermes-signal
+        key: authToken
+  env:
+    # Base URL of your `signal-cli daemon --http`. Signal stays off without it.
+    - name: SIGNAL_HTTP_URL
+      value: http://signal-cli:8080

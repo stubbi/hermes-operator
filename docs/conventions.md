@@ -143,7 +143,7 @@ Under `Allowlist` the operator drops the any-destination TCP/443 rule AND the pe
 | Discord | `discord.com`, `gateway.discord.gg` | 443 | TCP | gateway.discord.gg is the WebSocket endpoint. |
 | Slack | `slack.com`, `wss-primary.slack.com` | 443 | TCP | wss-primary.slack.com is the Socket Mode endpoint. |
 | WhatsApp (Meta Cloud) | `graph.facebook.com` | 443 | TCP | Provider-specific. Twilio users should replace with `api.twilio.com`. |
-| Signal (chat.signal.org) | `chat.signal.org` | 443 | TCP | Self-hosted signal-cli-rest-api deployments should supplement via `spec.networking.egress`. |
+| Signal (chat.signal.org) | `chat.signal.org` | 443 | TCP | A signal-cli daemon outside the pod needs its own rule in `spec.security.networkPolicy.additionalEgress`. |
 | Honcho (sibling) | sibling pod selector | 8000 | TCP | In-namespace pod-selector peer, not internet. |
 
 The operator does NOT cover ingress from those providers (Telegram, Slack webhook callbacks, etc.): surface that via `spec.networking.ingress` or a dedicated Ingress object in your cluster.

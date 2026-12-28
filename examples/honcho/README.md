@@ -14,6 +14,10 @@ kubectl create secret generic hermes-honcho \
   -n agents --from-literal=apiKey=$(openssl rand -hex 32)
 ```
 
+> **Known limit:** the manifest applies, but the Honcho pod does not become
+> ready yet. Honcho needs a Postgres database that the operator does not
+> configure. See [#231](https://github.com/stubbi/hermes-operator/issues/231).
+
 ## Apply
 
 ```bash

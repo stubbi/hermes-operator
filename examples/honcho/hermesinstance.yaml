@@ -5,27 +5,28 @@ metadata:
 spec:
   image:
     repository: ghcr.io/stubbi/hermes-agent
-    tag: "v2026.5.29.2"
+    tag: "v0.16.0"
   storage:
     persistence:
       enabled: true
       size: 10Gi
   profileStore:
-    enabled: true
-    image:
-      repository: ghcr.io/plastic-labs/honcho
-      tag: "0.0.36"
-    persistence:
+    honcho:
       enabled: true
-      size: 5Gi
-      storageClassName: gp3
-    secret:
-      name: hermes-honcho
-      apiKeyKey: apiKey
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 1Gi
+      image:
+        repository: ghcr.io/plastic-labs/honcho
+        tag: "v3.9.0"
+      persistence:
+        enabled: true
+        size: 5Gi
+        storageClassName: gp3
+      apiKeySecretRef:
+        name: hermes-honcho
+        key: apiKey
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 1Gi
