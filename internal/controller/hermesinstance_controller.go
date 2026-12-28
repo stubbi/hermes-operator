@@ -117,6 +117,7 @@ func (r *HermesInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 
+	var sts *appsv1.StatefulSet
 	steps := []struct {
 		name string
 		cond string
@@ -136,7 +137,10 @@ func (r *HermesInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		{"ServiceMonitor", hermesv1.ConditionTypeServiceMonitorReady, r.reconcileServiceMonitor},
 		{"PrometheusRule", hermesv1.ConditionTypePrometheusRuleReady, r.reconcilePrometheusRule},
 		{"GrafanaDashboard", hermesv1.ConditionTypeGrafanaDashboardReady, r.reconcileGrafanaDashboards},
-		{"StatefulSet", "StatefulSetReady", r.reconcileStatefulSet},
+		{"StatefulSet", "StatefulSetReady", func(ctx context.Context, inst *hermesv1.HermesInstance) (err error) {
+			sts, err = r.reconcileStatefulSet(ctx, inst)
+			return err
+		}},
 		{"Honcho", "ProfileStoreReady", r.reconcileHoncho},
 		{"Tailscale", hermesv1.ConditionTailscaleReady, r.reconcileTailscale},
 	}
@@ -174,7 +178,7 @@ func (r *HermesInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	r.updateProfileStoreCondition(ctx, inst)
 
-	if err := r.updateStatus(ctx, inst); err != nil {
+	if err := r.updateStatus(ctx, inst, sts); err != nil {
 		logger.Error(err, "status update failed")
 	}
 
@@ -544,7 +548,7 @@ func (r *HermesInstanceReconciler) reconcileGrafanaDashboards(ctx context.Contex
 	return nil
 }
 
-func (r *HermesInstanceReconciler) reconcileStatefulSet(ctx context.Context, inst *hermesv1.HermesInstance) error {
+func (r *HermesInstanceReconciler) reconcileStatefulSet(ctx context.Context, inst *hermesv1.HermesInstance) (*appsv1.StatefulSet, error) {
 	obj := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
 		Name: resources.StatefulSetName(inst), Namespace: inst.Namespace,
 	}}
@@ -571,7 +575,7 @@ func (r *HermesInstanceReconciler) reconcileStatefulSet(ctx context.Context, ins
 		obj.Spec = desired.Spec
 		return controllerutil.SetControllerReference(inst, obj, r.Scheme)
 	})
-	return err
+	return obj, err
 }
 
 func (r *HermesInstanceReconciler) reconcileHoncho(ctx context.Context, inst *hermesv1.HermesInstance) error {
@@ -734,18 +738,17 @@ func (r *HermesInstanceReconciler) setCondition(inst *hermesv1.HermesInstance, t
 	})
 }
 
-func (r *HermesInstanceReconciler) updateStatus(ctx context.Context, inst *hermesv1.HermesInstance) error {
-	sts := &appsv1.StatefulSet{}
-	if err := r.Get(ctx, types.NamespacedName{Name: resources.StatefulSetName(inst), Namespace: inst.Namespace}, sts); err != nil {
-		return err
-	}
+// updateStatus takes the StatefulSet as this reconcile wrote it. The cache can
+// still hold the one before the write, which looks fully rolled out.
+func (r *HermesInstanceReconciler) updateStatus(ctx context.Context, inst *hermesv1.HermesInstance, sts *appsv1.StatefulSet) error {
 	inst.Status.Replicas = sts.Status.Replicas
 	inst.Status.ReadyReplicas = sts.Status.ReadyReplicas
 	inst.Status.ObservedGeneration = inst.Generation
 	switch {
 	case inst.Spec.Suspended:
 		inst.Status.Phase = "Suspended"
-	case sts.Status.ReadyReplicas > 0 && sts.Status.ReadyReplicas == sts.Status.Replicas:
+		r.setCondition(inst, hermesv1.ConditionTypeReady, metav1.ConditionFalse, "Suspended", "Suspended by spec.suspended=true")
+	case statefulSetRolledOut(sts):
 		inst.Status.Phase = "Ready"
 		r.setCondition(inst, hermesv1.ConditionTypeReady, metav1.ConditionTrue, "AllSubsystemsReady", "")
 	default:

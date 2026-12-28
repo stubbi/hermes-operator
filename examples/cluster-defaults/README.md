@@ -9,12 +9,12 @@ Use this to:
 - Centralise the operator's image repository + tag for hermes-agent.
 - Mandate IRSA / Workload Identity annotations on every ServiceAccount.
 - Mandate a default StorageClass + size for the PVC.
-- Mandate observability (`serviceMonitor.enabled=true`) and networking
-  (`networkPolicy.enabled=true`) without having to repeat them on every
-  instance.
+- Mandate observability (`serviceMonitor.enabled=true`) and the NetworkPolicy
+  (`security.networkPolicy.enabled=true`) without having to repeat them on
+  every instance.
 
 The CR name **must** be `cluster`. The validating webhook rejects any
-other name with `WrongName` reason.
+other name.
 
 ## Apply
 
@@ -25,8 +25,8 @@ kubectl apply -f clusterdefaults.yaml
 ## Verify
 
 ```bash
-kubectl get hcd cluster -o jsonpath='{.status.conditions[?(@.type=="Active")]}'
-# { "status":"True", "reason":"Applied", ... }
+kubectl get hcd cluster -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
+# { "status":"True", "reason":"Singleton", ... }
 
 # Apply a minimal HermesInstance that omits image, storage, networking:
 # they will all be filled by the defaults.
@@ -38,13 +38,13 @@ metadata:
   name: defaulted
 spec:
   config:
-    raw: |
+    raw:
       logging:
         level: info
 YAML
 
 kubectl get hi defaulted -n agents -o jsonpath='{.spec.image}'
-# {"repository":"ghcr.io/stubbi/hermes-agent","tag":"v2026.5.29.2"}
+# {"repository":"ghcr.io/stubbi/hermes-agent","tag":"v0.16.0", ...}
 ```
 
 ## What this defaults
@@ -52,13 +52,12 @@ kubectl get hi defaulted -n agents -o jsonpath='{.spec.image}'
 | Spec path | Default |
 |---|---|
 | `spec.image.repository` | `ghcr.io/stubbi/hermes-agent` |
-| `spec.image.tag` | `v2026.5.29.2` |
-| `spec.image.imagePullSecrets[]` | `[{name: ghcr-pull}]` |
+| `spec.image.tag` | `v0.16.0` |
 | `spec.storage.persistence.storageClassName` | `gp3` |
 | `spec.storage.persistence.size` | `10Gi` |
-| `spec.security.serviceAccount.annotations` | `{eks.amazonaws.com/role-arn: arn:aws:iam::...}` |
+| `spec.security.rbac.annotations` | `{eks.amazonaws.com/role-arn: arn:aws:iam::...}` |
 | `spec.observability.serviceMonitor.enabled` | `true` |
-| `spec.networking.networkPolicy.enabled` | `true` |
+| `spec.security.networkPolicy.enabled` | `true` |
 
 ## Important: ordering
 
@@ -77,6 +76,5 @@ kubectl delete hcd cluster
 ```
 
 Existing `HermesInstance` resources are unaffected (their fields are
-already filled). New ones fall back to the operator's built-in fallback
-defaults (`ghcr.io/stubbi/hermes-agent:latest`, 10Gi default StorageClass,
-no SA annotations).
+already filled). New ones must set `spec.image.tag` or `spec.image.digest`
+themselves: there is no built-in default tag.

@@ -31,6 +31,7 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -159,6 +160,76 @@ var _ = Describe("HermesInstance controller", func() {
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, sts)).To(Succeed())
 		Expect(sts.Generation).To(Equal(stsGenBefore), "STS generation must not bump on no-op reconcile")
 	})
+
+	It("honors spec.availability.terminationGracePeriodSeconds across reconciles", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: name, Namespace: namespace}
+		newInstance := func(grace *int64) *hermesv1.HermesInstance {
+			return &hermesv1.HermesInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+				Spec: hermesv1.HermesInstanceSpec{
+					Image: hermesv1.ImageSpec{
+						Repository: "ghcr.io/stubbi/hermes-agent",
+						Tag:        "v1.0.0",
+					},
+					Availability: hermesv1.AvailabilitySpec{TerminationGracePeriodSeconds: grace},
+				},
+			}
+		}
+		expectGrace := func(want int64) int64 {
+			sts := &appsv1.StatefulSet{}
+			EventuallyWithOffset(1, func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+				g.Expect(sts.Spec.Template.Spec.TerminationGracePeriodSeconds).To(HaveValue(Equal(want)))
+			}).Within(timeout).WithPolling(interval).Should(Succeed())
+			return sts.Generation
+		}
+		update := func(mutate func(*hermesv1.HermesInstance)) {
+			EventuallyWithOffset(1, func() error {
+				var cur hermesv1.HermesInstance
+				if err := k8sClient.Get(ctx, key, &cur); err != nil {
+					return err
+				}
+				mutate(&cur)
+				return k8sClient.Update(ctx, &cur)
+			}).Within(timeout).WithPolling(interval).Should(Succeed())
+		}
+
+		By("rejecting a negative value at admission")
+		err := k8sClient.Create(ctx, newInstance(Ptr(int64(-1))))
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want Invalid, got %v", err)
+		Expect(err).To(MatchError(ContainSubstring("spec.availability.terminationGracePeriodSeconds")))
+
+		By("defaulting to 30 when unset")
+		Expect(k8sClient.Create(ctx, newInstance(nil))).To(Succeed())
+		expectGrace(30)
+
+		By("applying an override")
+		update(func(cur *hermesv1.HermesInstance) {
+			cur.Spec.Availability.TerminationGracePeriodSeconds = Ptr(int64(120))
+		})
+		generation := expectGrace(120)
+
+		By("leaving the StatefulSet alone on a later no-op reconcile")
+		update(func(cur *hermesv1.HermesInstance) {
+			if cur.Annotations == nil {
+				cur.Annotations = map[string]string{}
+			}
+			cur.Annotations["test.example.com/poke"] = time.Now().String()
+		})
+		Consistently(func(g Gomega) {
+			sts := &appsv1.StatefulSet{}
+			g.Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+			g.Expect(sts.Generation).To(Equal(generation))
+			g.Expect(sts.Spec.Template.Spec.TerminationGracePeriodSeconds).To(HaveValue(Equal(int64(120))))
+		}).WithTimeout(2 * time.Second).WithPolling(interval).Should(Succeed())
+
+		By("going back to 30 when the field is removed")
+		update(func(cur *hermesv1.HermesInstance) {
+			cur.Spec.Availability.TerminationGracePeriodSeconds = nil
+		})
+		expectGrace(30)
+	})
 })
 
 var _ = Describe("HermesInstance: full subsystems", func() {
@@ -242,6 +313,70 @@ var _ = Describe("HermesInstance: full subsystems", func() {
 			g.Expect(sts.Spec.Replicas).ToNot(BeNil())
 			g.Expect(*sts.Spec.Replicas).To(Equal(int32(0)))
 		}).Within(timeout).WithPolling(interval).Should(Succeed())
+	})
+
+	It("reports Ready only for the spec that is rolled out, and not while suspended", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: name, Namespace: namespace}
+		inst := maximalInstance(name, namespace)
+		Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+
+		// ready returns "<status>/<reason>" once the condition is about the current spec.
+		ready := func() string {
+			var cur hermesv1.HermesInstance
+			if err := k8sClient.Get(ctx, key, &cur); err != nil {
+				return err.Error()
+			}
+			c := meta.FindStatusCondition(cur.Status.Conditions, hermesv1.ConditionTypeReady)
+			if c == nil || c.ObservedGeneration != cur.Generation {
+				return "not reported yet"
+			}
+			return string(c.Status) + "/" + c.Reason
+		}
+		// envtest runs no StatefulSet controller, so report the finished rollout here.
+		finishRollout := func(revision string) {
+			GinkgoHelper()
+			Eventually(func() error {
+				sts := &appsv1.StatefulSet{}
+				if err := k8sClient.Get(ctx, key, sts); err != nil {
+					return err
+				}
+				sts.Status = appsv1.StatefulSetStatus{
+					ObservedGeneration: sts.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1,
+					CurrentReplicas: 1, CurrentRevision: revision, UpdateRevision: revision,
+				}
+				return k8sClient.Status().Update(ctx, sts)
+			}).Within(timeout).WithPolling(interval).Should(Succeed())
+		}
+		change := func(mutate func(*hermesv1.HermesInstance)) {
+			GinkgoHelper()
+			var cur hermesv1.HermesInstance
+			Expect(k8sClient.Get(ctx, key, &cur)).To(Succeed())
+			patch := client.MergeFrom(cur.DeepCopy())
+			mutate(&cur)
+			Expect(k8sClient.Patch(ctx, &cur, patch)).To(Succeed())
+		}
+		within := func(want string) {
+			GinkgoHelper()
+			Eventually(ready).Within(timeout).WithPolling(interval).Should(Equal(want))
+		}
+
+		within("False/StatefulSetNotReady")
+		finishRollout("a")
+		within("True/AllSubsystemsReady")
+
+		By("changing the pod template: the pod that is ready still runs the old one")
+		change(func(i *hermesv1.HermesInstance) {
+			i.Spec.Env = append(i.Spec.Env, corev1.EnvVar{Name: "ROLL", Value: "2"})
+		})
+		within("False/StatefulSetNotReady")
+		Consistently(ready).WithTimeout(2 * time.Second).WithPolling(interval).Should(Equal("False/StatefulSetNotReady"))
+		finishRollout("b")
+		within("True/AllSubsystemsReady")
+
+		By("suspending")
+		change(func(i *hermesv1.HermesInstance) { i.Spec.Suspended = true })
+		within("False/Suspended")
 	})
 
 	It("deletes the Ingress when spec.networking.ingress.enabled is flipped to false", func() {
@@ -368,7 +503,7 @@ var _ = Describe("HermesInstance reconciler: gateways", func() {
 			}
 			g.Expect(byName).To(HaveKey("TELEGRAM_BOT_TOKEN"))
 			g.Expect(byName["TELEGRAM_BOT_TOKEN"].ValueFrom).NotTo(BeNil())
-			g.Expect(byName["TELEGRAM_ALLOWED_USER_IDS"].Value).To(Equal("42"))
+			g.Expect(byName["TELEGRAM_ALLOWED_USERS"].Value).To(Equal("42"))
 		}, "30s", "250ms").Should(Succeed())
 
 		Eventually(func(g Gomega) {
