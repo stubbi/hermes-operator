@@ -531,3 +531,40 @@ func TestValidateMigrationSourceExactlyOne(t *testing.T) {
 	}
 	assert.Empty(t, validateMigrationSourceExactlyOne(one))
 }
+
+func TestValidator_AutoscalerWarnsAboutTheSharedVolume(t *testing.T) {
+	t.Parallel()
+	const warning = "ReadWriteOnce volume claim \"demo-data\""
+	for name, tc := range map[string]struct {
+		hpa  hermesv1.HPASpec
+		want bool
+	}{
+		"not set":                {hermesv1.HPASpec{}, false},
+		"disabled":               {hermesv1.HPASpec{Enabled: Ptr(false), MaxReplicas: Ptr(int32(5))}, false},
+		"one replica":            {hermesv1.HPASpec{Enabled: Ptr(true), MaxReplicas: Ptr(int32(1))}, false},
+		"two replicas":           {hermesv1.HPASpec{Enabled: Ptr(true), MaxReplicas: Ptr(int32(2))}, true},
+		"maxReplicas left to us": {hermesv1.HPASpec{Enabled: Ptr(true)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := &hermesv1.HermesInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "agents"},
+				Spec: hermesv1.HermesInstanceSpec{
+					Image:        hermesv1.ImageSpec{Repository: "x"},
+					Storage:      hermesv1.StorageSpec{Persistence: hermesv1.PersistenceSpec{Size: "1Gi"}},
+					Availability: hermesv1.AvailabilitySpec{HorizontalPodAutoscaler: tc.hpa},
+				},
+			}
+			v := &HermesInstanceValidator{}
+			created, err := v.ValidateCreate(t.Context(), inst)
+			assert.NoError(t, err)
+			updated, err := v.ValidateUpdate(t.Context(), inst.DeepCopy(), inst)
+			assert.NoError(t, err)
+			for _, warns := range [][]string{created, updated} {
+				all := strings.Join(warns, "\n")
+				assert.Equal(t, tc.want, strings.Contains(all, warning), all)
+				assert.Less(t, len(all), 256, "the API server cuts longer warnings")
+			}
+		})
+	}
+}

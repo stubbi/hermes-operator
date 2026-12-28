@@ -162,7 +162,7 @@ fields only: explicit values on the instance always win.
 | **Multi-platform** | Telegram / Discord / Slack / WhatsApp / Signal gateways | First-class `spec.gateways.*` sections, secret-rotation-friendly. |
 | **Upstream runtime** | Ships the supported NousResearch/hermes-agent s6 image | The published `ghcr.io/stubbi/hermes-agent` is built `FROM` the upstream image (pinned by digest). It bundles the gateway, dashboard, OpenAI-compatible API server, a Playwright/Chromium browser, node, ffmpeg, and all Python deps. No init-container venv build — the old `uv sync` / `init-apt`/`init-uv`/`init-pip` chain is gone. See [Agent runtime](docs/runtime.md). |
 | **Upstream runtime** | FFmpeg, ripgrep, browser, node available out of the box | Bundled in the upstream hermes-agent image. |
-| **Scalable** | Optional HPA via `spec.availability.hpa` | StatefulSet retained for identity through restarts. |
+| **Scalable** | Optional HPA via `spec.availability.horizontalPodAutoscaler` | StatefulSet retained for identity through restarts. All replicas share one `ReadWriteOnce` PVC: more capacity on one node, not high availability. |
 | **Scalable** | Optional `topologySpreadConstraints` | Sane defaults plus `spec.availability.topologySpreadConstraints` override. |
 | **Resilient** | PodDisruptionBudget auto-managed when `replicas > 1` | |
 | **Resilient** | Configurable pod termination grace period | `spec.availability.terminationGracePeriodSeconds`, 30 when unset. See [API reference](docs/api-reference.md#specavailabilityterminationgraceperiodseconds). |

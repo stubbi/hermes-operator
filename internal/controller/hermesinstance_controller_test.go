@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -398,6 +399,55 @@ var _ = Describe("HermesInstance: full subsystems", func() {
 			err := k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, ing)
 			return apierrors.IsNotFound(err)
 		}).Within(timeout).WithPolling(interval).Should(BeTrue())
+	})
+
+	It("leaves the replica count to the HorizontalPodAutoscaler while it is enabled", func() {
+		ctx := context.Background()
+		key := types.NamespacedName{Name: name, Namespace: namespace}
+		inst := maximalInstance(name, namespace)
+		inst.Spec.Availability.HorizontalPodAutoscaler = hermesv1.HPASpec{Enabled: Ptr(true)}
+		Expect(k8sClient.Create(ctx, inst)).To(Succeed())
+
+		replicas := func() int32 {
+			sts := &appsv1.StatefulSet{}
+			if err := k8sClient.Get(ctx, key, sts); err != nil || sts.Spec.Replicas == nil {
+				return -1
+			}
+			return *sts.Spec.Replicas
+		}
+		change := func(mutate func(*hermesv1.HermesInstance)) {
+			GinkgoHelper()
+			var cur hermesv1.HermesInstance
+			Expect(k8sClient.Get(ctx, key, &cur)).To(Succeed())
+			patch := client.MergeFrom(cur.DeepCopy())
+			mutate(&cur)
+			Expect(k8sClient.Patch(ctx, &cur, patch)).To(Succeed())
+		}
+		Eventually(replicas).Within(timeout).WithPolling(interval).Should(Equal(int32(1)))
+
+		By("scaling the way the autoscaler does")
+		scaleTo3 := func() {
+			GinkgoHelper()
+			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
+			scale := &autoscalingv1.Scale{Spec: autoscalingv1.ScaleSpec{Replicas: 3}}
+			Expect(k8sClient.SubResource("scale").Update(ctx, sts, client.WithSubResourceBody(scale))).To(Succeed())
+		}
+		scaleTo3()
+		change(func(i *hermesv1.HermesInstance) {
+			i.Spec.Env = append(i.Spec.Env, corev1.EnvVar{Name: "ROLL", Value: "2"})
+		})
+		Consistently(replicas).WithTimeout(2 * time.Second).WithPolling(interval).Should(Equal(int32(3)))
+
+		By("still suspending, and starting again from one replica")
+		change(func(i *hermesv1.HermesInstance) { i.Spec.Suspended = true })
+		Eventually(replicas).Within(timeout).WithPolling(interval).Should(Equal(int32(0)))
+		change(func(i *hermesv1.HermesInstance) { i.Spec.Suspended = false })
+		Eventually(replicas).Within(timeout).WithPolling(interval).Should(Equal(int32(1)))
+
+		By("going back to one replica when the autoscaler is switched off")
+		scaleTo3()
+		change(func(i *hermesv1.HermesInstance) { i.Spec.Availability.HorizontalPodAutoscaler.Enabled = Ptr(false) })
+		Eventually(replicas).Within(timeout).WithPolling(interval).Should(Equal(int32(1)))
 	})
 })
 

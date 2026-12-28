@@ -18,6 +18,14 @@ func IsHPAEnabled(inst *hermesv1.HermesInstance) bool {
 	return BoolValue(inst.Spec.Availability.HorizontalPodAutoscaler.Enabled)
 }
 
+// HPAMaxReplicas returns the upper limit of the HorizontalPodAutoscaler.
+func HPAMaxReplicas(inst *hermesv1.HermesInstance) int32 {
+	if limit := inst.Spec.Availability.HorizontalPodAutoscaler.MaxReplicas; limit != nil {
+		return *limit
+	}
+	return 5
+}
+
 // BuildHPA constructs the desired HorizontalPodAutoscaler. Scale target is the
 // StatefulSet built by BuildStatefulSet (same name).
 func BuildHPA(inst *hermesv1.HermesInstance) *autoscalingv2.HorizontalPodAutoscaler {
@@ -26,10 +34,6 @@ func BuildHPA(inst *hermesv1.HermesInstance) *autoscalingv2.HorizontalPodAutosca
 	minReplicas := int32(1)
 	if hs.MinReplicas != nil {
 		minReplicas = *hs.MinReplicas
-	}
-	maxReplicas := int32(5)
-	if hs.MaxReplicas != nil {
-		maxReplicas = *hs.MaxReplicas
 	}
 	cpuTarget := int32(80)
 	if hs.TargetCPUUtilization != nil {
@@ -74,7 +78,7 @@ func BuildHPA(inst *hermesv1.HermesInstance) *autoscalingv2.HorizontalPodAutosca
 				Name:       StatefulSetName(inst),
 			},
 			MinReplicas: Ptr(minReplicas),
-			MaxReplicas: maxReplicas,
+			MaxReplicas: HPAMaxReplicas(inst),
 			Metrics:     metrics,
 			Behavior:    hs.Behavior,
 		},

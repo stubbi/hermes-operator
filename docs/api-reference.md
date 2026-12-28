@@ -281,11 +281,13 @@ Bundles PodDisruptionBudget, HorizontalPodAutoscaler, topology-spread constraint
 
 #### spec.availability.horizontalPodAutoscaler
 
+All replicas mount the same data PVC (`<instance>-data`), and its access mode is `ReadWriteOnce`. With most storage classes only the node that has the volume attached can run them, and a replica on another node stays `Pending`. The autoscaler adds capacity on one node. It does not make the agent highly available. The webhook warns when `maxReplicas` is above 1.
+
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `spec.availability.horizontalPodAutoscaler.enabled` | `*bool` | `false` | When true, the operator creates a HorizontalPodAutoscaler. |
 | `spec.availability.horizontalPodAutoscaler.minReplicas` | `*int32` | `1` | Minimum replica count (minimum value: 1). |
-| `spec.availability.horizontalPodAutoscaler.maxReplicas` | `*int32` | `5` | Maximum replica count (minimum value: 1). |
+| `spec.availability.horizontalPodAutoscaler.maxReplicas` | `*int32` | `5` | Maximum replica count (minimum value: 1). Above 1, all replicas share one `ReadWriteOnce` PVC, see above. |
 | `spec.availability.horizontalPodAutoscaler.targetCPUUtilization` | `*int32` | `80` | Target CPU utilization percentage (1-100). The HPA metric target type is set explicitly to `Utilization`. |
 | `spec.availability.horizontalPodAutoscaler.targetMemoryUtilization` | `*int32` | `nil` (disabled) | Target memory utilization percentage (1-100). When set, adds a memory-based HPA metric alongside the CPU metric. |
 | `spec.availability.horizontalPodAutoscaler.behavior` | `*autoscalingv2.HorizontalPodAutoscalerBehavior` | `nil` | Forwarded verbatim to the HPA `spec.behavior` field for fine-grained scale-up/scale-down control. |

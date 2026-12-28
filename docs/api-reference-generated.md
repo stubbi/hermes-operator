@@ -297,7 +297,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `enabled` _boolean_ |  | false | Optional: \{\} <br /> |
 | `minReplicas` _integer_ | MinReplicas: default 1. | 1 | Minimum: 1 <br />Optional: \{\} <br /> |
-| `maxReplicas` _integer_ | MaxReplicas: default 5. | 5 | Minimum: 1 <br />Optional: \{\} <br /> |
+| `maxReplicas` _integer_ | MaxReplicas: default 5. All replicas mount the same ReadWriteOnce data<br />volume claim, so a replica on another node can stay Pending. | 5 | Minimum: 1 <br />Optional: \{\} <br /> |
 | `targetCPUUtilization` _integer_ | TargetCPUUtilization: default 80 (percent). | 80 | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `targetMemoryUtilization` _integer_ | TargetMemoryUtilization: optional, when set adds a memory metric. |  | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `behavior` _[HorizontalPodAutoscalerBehavior](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#horizontalpodautoscalerbehavior-v2-autoscaling)_ | Behavior is forwarded onto HPA's autoscaling/v2 behavior field.<br />Plan 6 conformance suite asserts the field is exposed; v1 forwards it raw. |  | Optional: \{\} <br /> |
