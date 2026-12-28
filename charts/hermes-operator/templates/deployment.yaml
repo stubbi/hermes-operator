@@ -28,6 +28,9 @@ spec:
             {{- end }}
             - --metrics-secure={{ .Values.metrics.secure }}
             - --zap-log-level={{ .Values.logLevel }}
+            {{- if not .Values.webhook.enabled }}
+            - --enable-webhooks=false
+            {{- end }}
             {{- with .Values.watchNamespaces }}
             {{- /*
               TODO(v1.1): wire spec.watchNamespaces into manager cache.Options.DefaultNamespaces.
