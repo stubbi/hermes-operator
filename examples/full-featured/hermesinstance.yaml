@@ -5,19 +5,16 @@ metadata:
 spec:
   image:
     repository: ghcr.io/stubbi/hermes-agent
-    tag: "v2026.5.29.2"
-    imagePullPolicy: IfNotPresent
-    imagePullSecrets:
-      - name: ghcr-pull
+    tag: "v0.16.0"
+    pullPolicy: IfNotPresent
   config:
-    mergeMode: merge
-    raw: |
+    raw:
       schedules:
         morning-brief: "0 8 * * *"
       logging:
         level: info
   workspace:
-    files:
+    initialFiles:
       - path: notes/welcome.md
         content: |
           # Welcome
@@ -35,34 +32,22 @@ spec:
       cpu: 2
       memory: 4Gi
   security:
+    # The agent image starts as root under s6-overlay and drops to uid 1000 by
+    # itself. runAsNonRoot, a read-only root filesystem or dropped capabilities
+    # keep it from starting, so these repeat the operator's own defaults.
     podSecurityContext:
-      runAsNonRoot: true
-      runAsUser: 10001
-      fsGroup: 10001
+      fsGroup: 1000
       seccompProfile:
         type: RuntimeDefault
     containerSecurityContext:
       allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: true
-      capabilities:
-        drop: ["ALL"]
-    serviceAccount:
+    rbac:
       annotations:
         eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/hermes
-  storage:
-    persistence:
-      enabled: true
-      size: 50Gi
-      storageClassName: gp3
-      accessModes: ["ReadWriteOnce"]
-  networking:
-    service:
-      type: ClusterIP
-    ingress:
-      enabled: false
     networkPolicy:
       enabled: true
-      egress:
+      egressPolicy: Allowlist
+      additionalEgress:
         - to:
             - ipBlock:
                 cidr: 0.0.0.0/0
@@ -71,6 +56,16 @@ spec:
           ports:
             - protocol: TCP
               port: 443
+  storage:
+    persistence:
+      enabled: true
+      size: 50Gi
+      storageClassName: gp3
+  networking:
+    service:
+      type: ClusterIP
+    ingress:
+      enabled: false
   observability:
     metrics:
       enabled: true
@@ -81,31 +76,34 @@ spec:
     logging:
       level: info
   availability:
-    pdb:
+    podDisruptionBudget:
       enabled: true
       minAvailable: 1
-    hpa:
+    horizontalPodAutoscaler:
       enabled: true
       minReplicas: 1
       maxReplicas: 3
-      targetCPUUtilizationPercentage: 75
+      targetCPUUtilization: 75
     topologySpreadConstraints:
       - maxSkew: 1
         topologyKey: topology.kubernetes.io/zone
         whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/instance: full-featured
     # Pair with S6_KILL_GRACETIME in spec.env, see docs/api-reference.md.
     terminationGracePeriodSeconds: 120
   probes:
-    livenessProbe:
+    liveness:
       httpGet:
-        path: /healthz
-        port: http
+        path: /health
+        port: gateway
       initialDelaySeconds: 30
       periodSeconds: 30
-    readinessProbe:
+    readiness:
       httpGet:
-        path: /readyz
-        port: http
+        path: /health
+        port: gateway
       initialDelaySeconds: 5
       periodSeconds: 10
   backup:
@@ -121,40 +119,29 @@ spec:
     preUpdate: true
     historyLimit: 30
     failedHistoryLimit: 3
-  runtime:
-    python: "3.11"
-    uv:
-      version: latest
-    ffmpeg:
-      enabled: true
-    ripgrep:
-      enabled: true
-    extraApt:
-      - poppler-utils
-    extraPip:
-      - pandas==2.2.0
   gateways:
     telegram:
       enabled: true
-      secretRef:
+      botTokenSecretRef:
         name: hermes-telegram
-        tokenKey: token
+        key: token
     discord:
       enabled: true
-      secretRef:
+      botTokenSecretRef:
         name: hermes-discord
-        tokenKey: token
+        key: token
   profileStore:
-    enabled: true
-    image:
-      repository: ghcr.io/plastic-labs/honcho
-      tag: "0.0.36"
-    persistence:
+    honcho:
       enabled: true
-      size: 5Gi
-    secret:
-      name: hermes-honcho
-      apiKeyKey: apiKey
+      image:
+        repository: ghcr.io/plastic-labs/honcho
+        tag: "v3.9.0"
+      persistence:
+        enabled: true
+        size: 5Gi
+      apiKeySecretRef:
+        name: hermes-honcho
+        key: apiKey
   tailscale:
     enabled: true
     mode: serve
@@ -170,7 +157,7 @@ spec:
     enabled: true
     source:
       registry: ghcr.io/stubbi/hermes-agent
-      channel: "1.x"
+      channel: "0.x"
     pollInterval: 1h
     rollback:
       enabled: true
@@ -195,7 +182,7 @@ spec:
         effect: NoSchedule
   initContainers:
     - name: warm-cache
-      image: ghcr.io/stubbi/hermes-agent:v2026.5.29.2
+      image: ghcr.io/stubbi/hermes-agent:v0.16.0
       command: ["sh", "-c", "echo warming cache && sleep 2"]
   sidecars:
     - name: log-shipper
