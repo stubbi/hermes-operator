@@ -213,7 +213,7 @@ type ImageSpec struct {
 	// fills one entry from it. An explicit list, including an empty one,
 	// wins over the cluster default.
 	// +optional
-	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitzero"`
 }
 
 // StorageSpec controls the PVC backing the agent's data directory.
