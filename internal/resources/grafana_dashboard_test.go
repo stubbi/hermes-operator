@@ -18,6 +18,8 @@ package resources
 
 import (
 	"encoding/json"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,4 +89,38 @@ func TestBuildGrafanaDashboard_CustomFolderAndLabels(t *testing.T) {
 	assert.Equal(t, "Platform", cm.Annotations["grafana_folder"])
 	assert.Equal(t, "agents", cm.Labels["team"])
 	assert.Equal(t, "1", cm.Labels["grafana_dashboard"], "discovery label still present")
+}
+
+// The queries select objects by name. They must match what the operator creates.
+func TestGrafanaDashboards_QueriesMatchTheObjects(t *testing.T) {
+	t.Parallel()
+	inst := dashInstance()
+	instance := BuildGrafanaDashboardInstance(inst).Data["hermes-instance.json"]
+	overview := BuildGrafanaDashboardOperator(inst).Data["hermes-operator.json"]
+
+	claims := regexp.MustCompile(`persistentvolumeclaim=\\"([^"]+)\\"`).FindAllStringSubmatch(instance, -1)
+	require.NotEmpty(t, claims)
+	for _, m := range claims {
+		assert.Equal(t, PVCName(inst), strings.ReplaceAll(m[1], "$instance", inst.Name))
+	}
+	for _, dashboard := range []string{instance, overview} {
+		assert.NotContains(t, dashboard, "kube_pod_labels", "kube-state-metrics does not expose labels by default")
+		assert.Contains(t, dashboard, `kube_pod_container_info{`)
+	}
+
+	var dash struct {
+		Templating struct {
+			List []struct{ Name, Regex string }
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(instance), &dash))
+	for _, v := range dash.Templating.List {
+		if v.Name == "instance" {
+			m := regexp.MustCompile(strings.Trim(v.Regex, "/")).FindStringSubmatch(StatefulSetName(inst) + "-0")
+			require.Len(t, m, 2)
+			assert.Equal(t, inst.Name, m[1])
+			return
+		}
+	}
+	t.Fatal("no instance variable")
 }

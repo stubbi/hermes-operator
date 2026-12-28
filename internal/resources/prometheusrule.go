@@ -19,8 +19,10 @@ func defaultPrometheusRules(inst *hermesv1.HermesInstance) []interface{} {
 	return []interface{}{
 		map[string]interface{}{
 			"alert": "HermesHighRestartRate",
-			"expr":  `sum by (pod) (rate(kube_pod_container_status_restarts_total{pod=~"` + inst.Name + `-.*"}[10m])) > 0.1`,
-			"for":   "10m",
+			// rate() is per second, the threshold is per minute. A crash loop is
+			// restarted at most every 5 minutes, which is 0.2 per minute.
+			"expr": `sum by (pod) (rate(kube_pod_container_status_restarts_total{namespace="` + inst.Namespace + `",pod=~"` + inst.Name + `-.*"}[10m])) * 60 > 0.1`,
+			"for":  "10m",
 			"labels": map[string]interface{}{
 				"severity": "warning",
 				"instance": inst.Name,
