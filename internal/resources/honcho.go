@@ -12,6 +12,12 @@ import (
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 )
 
+// The defaults of spec.profileStore.honcho.image in the CRD.
+const (
+	honchoDefaultRepository = "ghcr.io/plastic-labs/honcho"
+	honchoDefaultTag        = "v3.9.0"
+)
+
 // HonchoDeploymentName, HonchoServiceName, HonchoPVCName return deterministic
 // resource names. The PVC name is locked because Plan 4 Task 11 hard-codes
 // `<inst>-honcho-data`.
@@ -89,36 +95,75 @@ func BuildHonchoService(inst *hermesv1.HermesInstance) *corev1.Service {
 	}
 }
 
-// BuildHonchoDeployment returns the Honcho Deployment.
+// BuildHonchoDeployment returns the Honcho Deployment: the API and the worker in
+// one pod, after an init container that prepares the database.
 func BuildHonchoDeployment(inst *hermesv1.HermesInstance) *appsv1.Deployment {
 	h := inst.Spec.ProfileStore.Honcho
 	image := honchoImageRef(h)
 	labels := HonchoLabels(inst)
 
-	env := []corev1.EnvVar{
-		{Name: "HONCHO_DATA_DIR", Value: "/data"},
-	}
-	if h.APIKeySecretRef != nil {
-		env = append(env, corev1.EnvVar{
-			Name: "HONCHO_API_KEY",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: h.APIKeySecretRef.LocalObjectReference,
-					Key:                  h.APIKeySecretRef.Key,
-				},
+	container := func(name string, command ...string) corev1.Container {
+		return corev1.Container{
+			Name:                     name,
+			Image:                    image,
+			ImagePullPolicy:          honchoPullPolicy(h),
+			Command:                  command,
+			TerminationMessagePath:   "/dev/termination-log",
+			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+			Env:                      h.Env,
+			EnvFrom:                  h.EnvFrom,
+			Resources:                h.Resources,
+			SecurityContext: &corev1.SecurityContext{
+				AllowPrivilegeEscalation: Ptr(false),
+				ReadOnlyRootFilesystem:   Ptr(true),
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
-		})
+			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
+		}
 	}
 
-	mounts := []corev1.VolumeMount{
-		{Name: "honcho-data", MountPath: "/data"},
-		{Name: "tmp", MountPath: "/tmp"},
+	// The image starts the API only. Migrations have to run before it, and
+	// without the worker Honcho stores messages but learns nothing from them.
+	migrate := container("migrate", "python", "scripts/provision_db.py")
+	worker := container("deriver", "python", "-m", "src.deriver")
+	api := container("honcho")
+	api.Ports = []corev1.ContainerPort{{
+		Name: "http", ContainerPort: 8000, Protocol: corev1.ProtocolTCP,
+	}}
+	api.ReadinessProbe = &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: "/health",
+				Port: intstr.FromString("http"),
+			},
+		},
+		InitialDelaySeconds: 5,
+		PeriodSeconds:       10,
+		TimeoutSeconds:      2,
+		FailureThreshold:    3,
+		SuccessThreshold:    1,
 	}
+	api.LivenessProbe = &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("http")},
+		},
+		InitialDelaySeconds: 30,
+		PeriodSeconds:       30,
+		TimeoutSeconds:      5,
+		FailureThreshold:    3,
+		SuccessThreshold:    1,
+	}
+
 	volumes := []corev1.Volume{
-		{Name: "honcho-data", VolumeSource: corev1.VolumeSource{
-			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: HonchoPVCName(inst)},
-		}},
 		{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	// Honcho itself keeps nothing here: the volume holds the snapshots of
+	// addProfileSnapshot.
+	if BoolValueOrDefault(h.Persistence.Enabled, true) {
+		api.VolumeMounts = append(api.VolumeMounts, corev1.VolumeMount{Name: "honcho-data", MountPath: "/data"})
+		volumes = append(volumes, corev1.Volume{Name: "honcho-data", VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: HonchoPVCName(inst)},
+		}})
 	}
 
 	return &appsv1.Deployment{
@@ -152,48 +197,9 @@ func BuildHonchoDeployment(inst *hermesv1.HermesInstance) *appsv1.Deployment {
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
 					},
-					Containers: []corev1.Container{{
-						Name:                     "honcho",
-						Image:                    image,
-						ImagePullPolicy:          honchoPullPolicy(h),
-						TerminationMessagePath:   "/dev/termination-log",
-						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
-						Env:                      env,
-						Resources:                h.Resources,
-						Ports: []corev1.ContainerPort{{
-							Name: "http", ContainerPort: 8000, Protocol: corev1.ProtocolTCP,
-						}},
-						SecurityContext: &corev1.SecurityContext{
-							AllowPrivilegeEscalation: Ptr(false),
-							ReadOnlyRootFilesystem:   Ptr(true),
-							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-						},
-						VolumeMounts: mounts,
-						ReadinessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{
-								HTTPGet: &corev1.HTTPGetAction{
-									Path: "/healthz",
-									Port: intstr.FromString("http"),
-								},
-							},
-							InitialDelaySeconds: 5,
-							PeriodSeconds:       10,
-							TimeoutSeconds:      2,
-							FailureThreshold:    3,
-							SuccessThreshold:    1,
-						},
-						LivenessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{
-								TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("http")},
-							},
-							InitialDelaySeconds: 30,
-							PeriodSeconds:       30,
-							TimeoutSeconds:      5,
-							FailureThreshold:    3,
-							SuccessThreshold:    1,
-						},
-					}},
-					Volumes: volumes,
+					InitContainers: []corev1.Container{migrate},
+					Containers:     []corev1.Container{api, worker},
+					Volumes:        volumes,
 				},
 			},
 		},
@@ -225,11 +231,13 @@ func BuildHonchoConsumerEnv(inst *hermesv1.HermesInstance) []corev1.EnvVar {
 func honchoImageRef(h hermesv1.HonchoSpec) string {
 	repo := h.Image.Repository
 	if repo == "" {
-		repo = "ghcr.io/plastic-labs/honcho"
+		repo = honchoDefaultRepository
 	}
 	tag := h.Image.Tag
-	if tag == "" {
-		tag = "0.1.0"
+	// 0.1.0 was the default of earlier CRDs, so stored instances have it. No such
+	// image was ever published.
+	if tag == "" || (tag == "0.1.0" && repo == honchoDefaultRepository) {
+		tag = honchoDefaultTag
 	}
 	return fmt.Sprintf("%s:%s", repo, tag)
 }

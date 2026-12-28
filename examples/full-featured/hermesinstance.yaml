@@ -142,6 +142,22 @@ spec:
       apiKeySecretRef:
         name: hermes-honcho
         key: apiKey
+      # DB_CONNECTION_URI and LLM_OPENAI_API_KEY, see ../honcho for the database.
+      envFrom:
+        - secretRef:
+            name: hermes-honcho-env
+      # Under egressPolicy Allowlist the model API needs a rule here as well.
+      additionalEgress:
+        - to:
+            - podSelector:
+                matchLabels:
+                  app: honcho-postgres
+          ports:
+            - protocol: TCP
+              port: 5432
+        - ports:
+            - protocol: TCP
+              port: 443
   tailscale:
     enabled: true
     mode: serve

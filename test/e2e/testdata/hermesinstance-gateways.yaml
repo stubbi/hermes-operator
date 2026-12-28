@@ -7,15 +7,6 @@ type: Opaque
 stringData:
   token: "dummy-telegram-token-for-e2e"
 ---
-apiVersion: v1
-kind: Secret
-metadata:
-  name: honcho-secret
-  namespace: default
-type: Opaque
-stringData:
-  api-key: "dummy-honcho-api-key-for-e2e"
----
 apiVersion: hermes.agent/v1
 kind: HermesInstance
 metadata:
@@ -44,12 +35,3 @@ spec:
         name: tg-secret
         key: token
       allowedUserIDs: [42]
-  profileStore:
-    honcho:
-      enabled: true
-      persistence:
-        enabled: true
-        size: 1Gi
-      apiKeySecretRef:
-        name: honcho-secret
-        key: api-key

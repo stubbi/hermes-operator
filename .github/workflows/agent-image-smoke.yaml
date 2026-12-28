@@ -46,6 +46,9 @@ jobs:
           echo "${entrypoint}" | grep -q '/init'
           docker image inspect hermes-agent:smoke --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -qx 'HERMES_HOME=/opt/data'
 
+      - name: "Smoke: the Honcho client is there for the agent user (spec.profileStore.honcho)"
+        run: docker run --rm --user 10000:10000 --entrypoint /opt/hermes/.venv/bin/python hermes-agent:smoke -c 'import honcho'
+
       - name: "Smoke: operator version label present"
         run: |
           set -eux

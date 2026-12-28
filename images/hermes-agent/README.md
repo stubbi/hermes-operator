@@ -17,7 +17,7 @@ the API server enabled and probes `/health` on the gateway port (see
 
 | File | Purpose |
 |---|---|
-| `Dockerfile` | `FROM` the upstream image (pinned by multi-arch digest) + operator OCI/version labels. |
+| `Dockerfile` | `FROM` the upstream image (pinned by multi-arch digest) + the Honcho client for `spec.profileStore.honcho` + operator OCI/version labels. |
 | `README.md` | This file. |
 
 ## Bumping the upstream version

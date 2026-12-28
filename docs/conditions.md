@@ -139,13 +139,11 @@ Honcho profile-store companion deployment.
 
 | Status | Reason | When |
 |---|---|---|
-| True | `HonchoReady` | The Honcho Deployment reports `availableReplicas >= 1`, its Service exists, its PVC (if persistence enabled) is bound, and the Secret holding the API key is present. |
-| False | `HonchoPending` | The Honcho Deployment is rolling out. |
-| False | `HonchoImagePullBackOff` | The Honcho image cannot be pulled. The operator distinguishes this from generic `HonchoPending` so dashboards alert on it. |
-| False | `HonchoSecretMissing` | `spec.profileStore.secret` references a Secret that does not exist. |
-| (absent) |: | `spec.profileStore.enabled=false`. |
+| True | `Ready` | The Honcho Deployment has a ready pod: the database is migrated, the API answers `/health` and the worker runs. |
+| True | `Disabled` | `spec.profileStore.honcho.enabled` is not true. |
+| False | `DeploymentNotReady` | The Honcho Deployment does not exist yet or has no ready pod. |
 
-Troubleshooting: `kubectl get deploy,svc,pvc,secret -l app.kubernetes.io/instance=<name>,app.kubernetes.io/component=honcho`.
+Troubleshooting: `kubectl get pods -l app.kubernetes.io/instance=<name>-honcho`. A pod in `Init` cannot reach its database: check `kubectl logs deploy/<name>-honcho -c migrate`, `DB_CONNECTION_URI` and `spec.profileStore.honcho.additionalEgress`.
 
 ### `BackupReady`
 

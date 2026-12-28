@@ -505,7 +505,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `repository` _string_ |  | ghcr.io/plastic-labs/honcho | Optional: \{\} <br /> |
-| `tag` _string_ |  | 0.1.0 | Optional: \{\} <br /> |
+| `tag` _string_ |  | v3.9.0 | Optional: \{\} <br /> |
 | `pullPolicy` _string_ |  | IfNotPresent | Enum: [Always IfNotPresent Never] <br />Optional: \{\} <br /> |
 
 
@@ -531,7 +531,10 @@ _Appears in:_
 
 
 
-HonchoSpec controls the Honcho companion Deployment.
+HonchoSpec controls the Honcho companion Deployment: the API that the agent
+talks to, and the worker that builds the memory. Honcho keeps its data in a
+Postgres database with the pgvector extension. The operator does not run that
+database: set DB_CONNECTION_URI in env or envFrom.
 
 
 
@@ -543,8 +546,11 @@ _Appears in:_
 | `enabled` _boolean_ |  | false | Optional: \{\} <br /> |
 | `image` _[HonchoImageSpec](#honchoimagespec)_ |  |  | Optional: \{\} <br /> |
 | `persistence` _[HonchoPersistenceSpec](#honchopersistencespec)_ |  |  | Optional: \{\} <br /> |
-| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#resourcerequirements-v1-core)_ |  |  | Optional: \{\} <br /> |
+| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#resourcerequirements-v1-core)_ | Resources apply to each of the Honcho containers: the API, the worker and<br />the init container that prepares the database. |  | Optional: \{\} <br /> |
 | `apiKeySecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#secretkeyselector-v1-core)_ | APIKeySecretRef points at the Secret holding the Honcho API key. |  | Optional: \{\} <br /> |
+| `envFrom` _[EnvFromSource](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#envfromsource-v1-core) array_ | EnvFrom is a list of ConfigMap or Secret references whose entries become<br />environment variables of the Honcho containers. |  | Optional: \{\} <br /> |
+| `env` _[EnvVar](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#envvar-v1-core) array_ | Env is a list of environment variables for the Honcho containers, for<br />example DB_CONNECTION_URI and LLM_OPENAI_API_KEY from a Secret. |  | Optional: \{\} <br /> |
+| `additionalEgress` _[NetworkPolicyEgressRule](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#networkpolicyegressrule-v1-networking) array_ | AdditionalEgress is a list of egress rules appended verbatim to the<br />NetworkPolicy of Honcho, for example the one to the database. The policy<br />allows DNS and, under egressPolicy Open, TCP/443, like the one of the agent. |  | Optional: \{\} <br /> |
 
 
 #### ImageSpec

@@ -462,7 +462,7 @@ Multi-platform messaging gateway bindings. Every platform is opt-in; tokens are 
 
 ### `spec.profileStore`
 
-Optional companion service for the Honcho dialectic profile store.
+Optional companion service for the Honcho dialectic profile store. The operator runs the Honcho API and its worker (`deriver`) in one Deployment. Honcho keeps its data in a Postgres database with the [pgvector](https://github.com/pgvector/pgvector) extension, which you provide.
 
 #### `spec.profileStore.honcho`
 
@@ -470,15 +470,37 @@ Optional companion service for the Honcho dialectic profile store.
 |---|---|---|---|
 | `enabled` | *bool | `false` | Toggle. Enabling requires `apiKeySecretRef`. |
 | `image.repository` | string | `"ghcr.io/plastic-labs/honcho"` | Honcho image. |
-| `image.tag` | string | `"0.1.0"` | Honcho image tag. |
+| `image.tag` | string | `"v3.9.0"` | Honcho image tag. Instances that store the old default `0.1.0`, which was never published, get `v3.9.0`. |
 | `image.pullPolicy` | string | `IfNotPresent` | One of `Always`, `IfNotPresent`, `Never`. |
-| `persistence.enabled` | *bool | `true` | Whether to create a PVC for Honcho. |
+| `persistence.enabled` | *bool | `true` | Whether to create a PVC and mount it at `/data`. It holds only what `addProfileSnapshot` writes; the memory itself is in Postgres. An existing PVC is never changed or deleted by an upgrade or by turning this off. |
 | `persistence.size` | string | `"5Gi"` | PVC size. |
 | `persistence.storageClassName` | *string | nil | PVC storage class. |
-| `resources` | ResourceRequirements | `{}` | Honcho container resource requests/limits. |
-| `apiKeySecretRef` | SecretKeySelector | nil | API key the agent uses to authenticate. Surfaced as `HONCHO_API_KEY` on both the agent and the Honcho container. |
+| `resources` | ResourceRequirements | `{}` | Requests and limits of each Honcho container: the API, the worker and the `migrate` init container. |
+| `apiKeySecretRef` | SecretKeySelector | nil | API key the agent uses to authenticate. Surfaced as `HONCHO_API_KEY` on the agent. Honcho checks it only when you set `AUTH_USE_AUTH=true` and `AUTH_JWT_SECRET`; the key is then a token signed with that secret. |
+| `env` | []EnvVar (listType=map) | `[]` | Environment variables of the Honcho containers, see below. |
+| `envFrom` | []EnvFromSource | `[]` | Secrets or ConfigMaps whose entries become environment variables of the Honcho containers. |
+| `additionalEgress` | []NetworkPolicyEgressRule | `[]` | Egress rules appended to the NetworkPolicy of Honcho, for example the one to the database. |
 
-The agent receives `HONCHO_BASE_URL=http://<inst>-honcho:8000` automatically.
+Honcho reads its settings from the environment. It needs at least these two, best from a Secret:
+
+| Variable | Value |
+|---|---|
+| `DB_CONNECTION_URI` | `postgresql+psycopg://<user>:<password>@<host>:5432/<database>`. The `migrate` init container brings the schema up to date at each start. The user must be allowed to create the `vector` extension, unless it exists already. While the database cannot be reached, the pod stays in `Init`. |
+| `LLM_OPENAI_API_KEY` | Key for the default models and embeddings. For other providers see the [Honcho configuration](https://github.com/plastic-labs/honcho/blob/v3.9.0/.env.template). |
+
+The NetworkPolicy of Honcho lets in only the agent. It lets out DNS and, under `egressPolicy: Open`, TCP/443, which is enough for a hosted model API. **The database needs its own rule in `additionalEgress`**, and so does a model on another port. Under `egressPolicy: Allowlist` list the model API there as well: the rules of `spec.security.networkPolicy` are for the agent only.
+
+The agent receives `HONCHO_BASE_URL=http://<inst>-honcho:8000` automatically. It uses Honcho when its config says so:
+
+```yaml
+spec:
+  config:
+    raw:
+      memory:
+        provider: honcho
+```
+
+See [`examples/honcho`](../examples/honcho/) for a complete setup.
 
 The Honcho-side PVC layout that Plan 4's `addProfileSnapshot` Job writes to is `/data/snapshots/<profileID>/<RFC3339-timestamp>.json` (relative to the Honcho container, which mounts the PVC at `/data`).
 

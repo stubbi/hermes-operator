@@ -6,6 +6,11 @@ spec:
   image:
     repository: ghcr.io/stubbi/hermes-agent
     tag: "v0.16.0"
+  config:
+    raw:
+      # Without this the agent keeps its built-in memory.
+      memory:
+        provider: honcho
   storage:
     persistence:
       enabled: true
@@ -16,13 +21,33 @@ spec:
       image:
         repository: ghcr.io/plastic-labs/honcho
         tag: "v3.9.0"
+      # Only for the snapshots of HermesSelfConfig addProfileSnapshot. The
+      # memory itself is in Postgres.
       persistence:
-        enabled: true
-        size: 5Gi
-        storageClassName: gp3
+        enabled: false
       apiKeySecretRef:
         name: hermes-honcho
         key: apiKey
+      env:
+        - name: DB_CONNECTION_URI
+          valueFrom:
+            secretKeyRef:
+              name: hermes-honcho
+              key: databaseUri
+        - name: LLM_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: hermes-honcho
+              key: openaiApiKey
+      # DNS and TCP/443 (the model API) are open by default. The database is not.
+      additionalEgress:
+        - to:
+            - podSelector:
+                matchLabels:
+                  app: honcho-postgres
+          ports:
+            - protocol: TCP
+              port: 5432
       resources:
         requests:
           cpu: 100m

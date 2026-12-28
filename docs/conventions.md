@@ -146,4 +146,6 @@ Under `Allowlist` the operator drops the any-destination TCP/443 rule AND the pe
 | Signal (chat.signal.org) | `chat.signal.org` | 443 | TCP | A signal-cli daemon outside the pod needs its own rule in `spec.security.networkPolicy.additionalEgress`. |
 | Honcho (sibling) | sibling pod selector | 8000 | TCP | In-namespace pod-selector peer, not internet. |
 
+Honcho has a NetworkPolicy of its own. It follows `allowDNS` and `egressPolicy` of the instance, and takes everything else, such as the database, from `spec.profileStore.honcho.additionalEgress`.
+
 The operator does NOT cover ingress from those providers (Telegram, Slack webhook callbacks, etc.): surface that via `spec.networking.ingress` or a dedicated Ingress object in your cluster.
