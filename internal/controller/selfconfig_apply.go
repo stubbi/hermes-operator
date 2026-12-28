@@ -11,12 +11,19 @@ You may obtain a copy of the License at
 package controller
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 
 	hermesv1 "github.com/paperclipinc/hermes-operator/api/v1"
 	"github.com/paperclipinc/hermes-operator/internal/resources"
@@ -88,6 +95,85 @@ func buildEnvVarsPatch(parent *hermesv1.HermesInstance, sc *hermesv1.HermesSelfC
 		p.Spec.Env = append(p.Spec.Env, out)
 	}
 	return p
+}
+
+// buildParentPatch returns everything the request adds to the parent in one
+// partial HermesInstance, together with the skills and variables this field
+// manager still owns from earlier requests. Without those, SSA would remove
+// them. The resourceVersion makes the apply fail if the parent, and with it the
+// ownership read here, has changed in the meantime.
+func buildParentPatch(parent *hermesv1.HermesInstance, sc *hermesv1.HermesSelfConfig) (*hermesv1.HermesInstance, error) {
+	p := buildSkillsPatch(parent, sc)
+	p.Spec.Env = buildEnvVarsPatch(parent, sc).Spec.Env
+	p.ResourceVersion = parent.ResourceVersion
+
+	owned := &fieldpath.Set{}
+	for _, mf := range parent.ManagedFields {
+		if mf.Manager != SelfConfigFieldManager || mf.Operation != metav1.ManagedFieldsOperationApply || mf.FieldsV1 == nil {
+			continue
+		}
+		set := &fieldpath.Set{}
+		if err := set.FromJSON(bytes.NewReader(mf.FieldsV1.Raw)); err != nil {
+			return nil, fmt.Errorf("read managed fields of %s: %w", mf.Manager, err)
+		}
+		owned = owned.Union(set)
+	}
+
+	for _, s := range parent.Spec.Skills {
+		requested := slices.ContainsFunc(p.Spec.Skills, func(have hermesv1.InstanceSkill) bool { return have.Source == s.Source })
+		entry := fieldpath.MakePathOrDie("spec", "skills", fieldpath.KeyByFields("source", s.Source))
+		if requested || !owned.Has(entry) {
+			continue
+		}
+		// Another manager may have taken over a value. Do not claim it back.
+		if !owned.Has(append(entry.Copy(), fieldpath.MakePathOrDie("version")...)) {
+			s.Version = ""
+		}
+		p.Spec.Skills = append(p.Spec.Skills, s)
+	}
+	for _, ev := range parent.Spec.Env {
+		requested := slices.ContainsFunc(p.Spec.Env, func(have corev1.EnvVar) bool { return have.Name == ev.Name })
+		entry := fieldpath.MakePathOrDie("spec", "env", fieldpath.KeyByFields("name", ev.Name))
+		if requested || !owned.Has(entry) {
+			continue
+		}
+		if !owned.Has(append(entry.Copy(), fieldpath.MakePathOrDie("value")...)) {
+			ev.Value = ""
+		}
+		if !ownsBelow(owned, append(entry.Copy(), fieldpath.MakePathOrDie("valueFrom")...)) {
+			ev.ValueFrom = nil
+		}
+		p.Spec.Env = append(p.Spec.Env, ev)
+	}
+	return p, nil
+}
+
+// ownsBelow reports whether the set has the path or anything under it.
+func ownsBelow(set *fieldpath.Set, path fieldpath.Path) bool {
+	if set.Has(path) {
+		return true
+	}
+	for _, element := range path {
+		set = set.WithPrefix(element)
+	}
+	return !set.Empty()
+}
+
+// isTransient reports whether the same request can succeed on a later try: the
+// parent changed since it was read, or the API server or a webhook could not be
+// reached, as happens right after an operator restart. A field-manager conflict,
+// a validation error and a refusal by a webhook are final.
+func isTransient(err error) bool {
+	if apierrors.HasStatusCause(err, metav1.CauseTypeFieldManagerConflict) {
+		return false
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		code := status.Status().Code
+		return code == http.StatusConflict || code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
+	}
+	var network net.Error
+	return errors.As(err, &network)
 }
 
 func formatAppliedFieldEnv(name string) string { return fmt.Sprintf("spec.env[name=%s]", name) }
