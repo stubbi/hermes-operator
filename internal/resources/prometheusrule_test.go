@@ -35,6 +35,9 @@ func TestBuildPrometheusRule_DefaultGroup(t *testing.T) {
 		names = append(names, rm["alert"].(string))
 	}
 	assert.Contains(t, names, "HermesHighRestartRate")
+
+	restarts := rules[0].(map[string]interface{})
+	assert.Equal(t, `sum by (pod) (rate(kube_pod_container_status_restarts_total{namespace="agents",pod=~"demo-.*"}[10m])) * 60 > 0.1`, restarts["expr"], "per minute, as the description says")
 }
 
 func TestBuildPrometheusRule_AdditionalRulesAppended(t *testing.T) {

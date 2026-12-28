@@ -194,8 +194,8 @@ func namespaceVar(multi bool) grafanaVariable {
 		Multi:      multi,
 		Name:       "namespace",
 		Options:    []interface{}{},
-		Query:      `label_values(kube_pod_labels{label_app_kubernetes_io_name="hermes-agent"}, namespace)`,
-		Definition: `label_values(kube_pod_labels{label_app_kubernetes_io_name="hermes-agent"}, namespace)`,
+		Query:      `label_values(kube_pod_container_info{container="hermes"}, namespace)`,
+		Definition: `label_values(kube_pod_container_info{container="hermes"}, namespace)`,
 		Refresh:    2,
 		Type:       "query",
 		Sort:       1,
@@ -212,9 +212,10 @@ func instanceVar(multi bool) grafanaVariable {
 		Multi:      multi,
 		Name:       "instance",
 		Options:    []interface{}{},
-		Query:      `label_values(kube_pod_labels{namespace=~"$namespace",label_app_kubernetes_io_name="hermes-agent"}, label_app_kubernetes_io_instance)`,
-		Definition: `label_values(kube_pod_labels{namespace=~"$namespace",label_app_kubernetes_io_name="hermes-agent"}, label_app_kubernetes_io_instance)`,
+		Query:      `label_values(kube_pod_container_info{namespace=~"$namespace",container="hermes"}, pod)`,
+		Definition: `label_values(kube_pod_container_info{namespace=~"$namespace",container="hermes"}, pod)`,
 		Refresh:    2,
+		Regex:      `/^(.+)-\d+$/`, // the pod is <instance>-<ordinal>
 		Type:       "query",
 		Sort:       1,
 		Datasource: map[string]interface{}{"type": "prometheus", "uid": "${datasource}"},
@@ -323,7 +324,7 @@ func buildOperatorDashboard() string {
 func buildOperatorPanels() []grafanaPanel {
 	gp := func(h, w, x, y int) grafanaGridPos { return grafanaGridPos{H: h, W: w, X: x, Y: y} }
 
-	podSel := `kube_pod_labels{namespace=~"$namespace",label_app_kubernetes_io_name="hermes-agent",label_app_kubernetes_io_instance=~"$instance"}`
+	podSel := `kube_pod_container_info{namespace=~"$namespace",pod=~"$instance-.*",container="hermes"}`
 
 	return []grafanaPanel{
 		rowPanel(100, "Fleet Overview", 0, false, nil),
@@ -391,7 +392,7 @@ func buildInstancePanels() []grafanaPanel {
 			`sum(container_memory_working_set_bytes{namespace="$namespace",pod=~"$instance-.*",container="hermes"}) / sum(kube_pod_container_resource_limits{namespace="$namespace",pod=~"$instance-.*",container="hermes",resource="memory"})`,
 			gp(4, 6, 12, 1)),
 		gaugePanel(24, "PVC %",
-			`kubelet_volume_stats_used_bytes{namespace="$namespace",persistentvolumeclaim=~"data-$instance.*"} / kubelet_volume_stats_capacity_bytes{namespace="$namespace",persistentvolumeclaim=~"data-$instance.*"}`,
+			`kubelet_volume_stats_used_bytes{namespace="$namespace",persistentvolumeclaim="$instance-data"} / kubelet_volume_stats_capacity_bytes{namespace="$namespace",persistentvolumeclaim="$instance-data"}`,
 			gp(4, 6, 18, 1)),
 
 		rowPanel(201, "CPU and Memory", 5, false, nil),
@@ -420,8 +421,8 @@ func buildInstancePanels() []grafanaPanel {
 		rowPanel(203, "Storage", 23, true, []grafanaPanel{
 			timeseriesPanel(29, "PVC Usage",
 				[]grafanaTarget{
-					{Expr: `kubelet_volume_stats_used_bytes{namespace="$namespace",persistentvolumeclaim=~"data-$instance.*"}`, LegendFormat: "used", RefID: "A"},
-					{Expr: `kubelet_volume_stats_capacity_bytes{namespace="$namespace",persistentvolumeclaim=~"data-$instance.*"}`, LegendFormat: "capacity", RefID: "B"},
+					{Expr: `kubelet_volume_stats_used_bytes{namespace="$namespace",persistentvolumeclaim="$instance-data"}`, LegendFormat: "used", RefID: "A"},
+					{Expr: `kubelet_volume_stats_capacity_bytes{namespace="$namespace",persistentvolumeclaim="$instance-data"}`, LegendFormat: "capacity", RefID: "B"},
 				}, gp(8, 24, 0, 24)),
 		}),
 	}
