@@ -1,6 +1,7 @@
 package resources
 
 import (
+	batchv1 "k8s.io/api/batch/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -16,6 +17,12 @@ func PDBName(inst *hermesv1.HermesInstance) string {
 // BuildPDB constructs the desired PodDisruptionBudget. When both MinAvailable
 // and MaxUnavailable are set, MinAvailable wins (k8s forbids both: the
 // validating webhook rejects the spec). When neither is set, MaxUnavailable=1.
+//
+// Backup, prune and snapshot pods carry the agent's selector labels too, so the
+// selector leaves out every pod of a Job. A Job has no scale subresource: with
+// one of its pods selected, even a completed one, the disruption controller
+// cannot compute the budget and allows no eviction. A running one would count
+// towards an integer MinAvailable in place of the agent.
 func BuildPDB(inst *hermesv1.HermesInstance) *policyv1.PodDisruptionBudget {
 	spec := inst.Spec.Availability.PodDisruptionBudget
 
@@ -26,7 +33,13 @@ func BuildPDB(inst *hermesv1.HermesInstance) *policyv1.PodDisruptionBudget {
 			Labels:    LabelsForInstance(inst),
 		},
 		Spec: policyv1.PodDisruptionBudgetSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: SelectorLabels(inst)},
+			Selector: &metav1.LabelSelector{
+				MatchLabels: SelectorLabels(inst),
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key:      batchv1.JobNameLabel,
+					Operator: metav1.LabelSelectorOpDoesNotExist,
+				}},
+			},
 		},
 	}
 
